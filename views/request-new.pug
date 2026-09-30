@@ -1,0 +1,200 @@
+extends /layout
+block vars
+  - var title = "Tạo yêu cầu XECA"
+block subheader
+  #kt_subheader.kt-subheader.kt-grid__item
+    .kt-subheader__main
+      h3.kt-subheader__title #{title}
+      span.kt-subheader__desc Một bước trong quy trình 20 bước — tạo phiếu kho + vận đơn và gửi XECA
+    .kt-subheader__toolbar
+      a.btn.btn-sm.btn-outline-brand(href=url('integ-xeca-links')) Vận đơn gửi XECA
+block main
+  .kt-portlet
+    .kt-portlet__body
+      .form-group
+        .btn-group
+          button.btn(:class="form.leg === 1 ? 'btn-brand' : 'btn-outline-brand'", @click="setLeg(1)") Chặng 1 · b1: Kho tổng → Kho Sao Nghệ
+          button.btn(:class="form.leg === 2 ? 'btn-brand' : 'btn-outline-brand'", @click="setLeg(2)") Chặng 2 · b14: Kho Sao Nghệ → Bưu điện
+      .row
+        .col-md-3.form-group
+          label Chủ hàng
+          el-select(v-model="form.owner", filterable, placeholder="Chọn chủ hàng", style="width:100%", @change="resetLines")
+            el-option(v-for="s in opts.storers", :key="s.id", :value="s.id", :label="s.code + ' · ' + s.name")
+        .col-md-3.form-group(v-if="form.leg === 1")
+          label Kho nguồn
+          el-select(v-model="form.source", filterable, placeholder="Chọn kho nguồn", style="width:100%", @change="resetLines")
+            el-option(v-for="w in opts.warehouses", :key="w.id", :value="w.id", :label="w.label || (w.code + '.' + w.name)")
+        .col-md-3.form-group(v-if="form.leg === 1")
+          label Kho đến
+          input.form-control(:value="opts.sn ? opts.sn.name : ''", disabled)
+        .col-md-3.form-group(v-if="form.leg === 2")
+          label Kho xuất
+          input.form-control(:value="opts.sn ? opts.sn.name : ''", disabled)
+        .col-md-3.form-group(v-if="form.leg === 2")
+          label Điểm VNPOST nhận
+          el-select(v-model="form.customer", filterable, placeholder="Chọn điểm VNPOST", style="width:100%", @change="customerChange")
+            el-option(v-for="c in opts.customers", :key="c.id", :value="c.id", :label="c.code + ' · ' + c.name")
+        .col-md-3.form-group
+          label Ngày mong muốn
+          input.form-control(type="date", v-model="form.planned_date")
+      .row
+        .col-md-3.form-group
+          label Người nhận
+          input.form-control(v-model.trim="form.receiver_name")
+        .col-md-3.form-group
+          label SĐT người nhận
+          input.form-control(v-model.trim="form.receiver_phone")
+        .col-md-6.form-group
+          label Ghi chú
+          input.form-control(v-model="form.notes")
+
+  .kt-portlet
+    .kt-portlet__head
+      .kt-portlet__head-label
+        h3.kt-portlet__head-title Hàng hoá
+    .kt-portlet__body.kt-portlet__body--fit
+      table.table.table-bordered
+        thead
+          tr
+            th(style="width:32%") Sản phẩm
+            th(style="width:14%") Đơn vị
+            th(style="width:12%") Số lượng
+            th(style="width:12%") Tồn khả dụng
+            th(v-if="form.leg === 2") Lô (FEFO gợi ý — sửa được)
+            th(style="width:40px")
+        tbody
+          tr(v-for="(l, i) in lines", :key="l.key")
+            td
+              //- Như form xuất/nhập kho: tìm theo từ khoá (limit 25), không tải cả danh mục sản phẩm.
+              model-search(model="product", v-model="l.product", label="display_name", @change="productChange(l)")
+            td
+              el-select(v-model="l.unit", :disabled="form.leg === 2", placeholder="Đơn vị", style="width:100%")
+                el-option(v-for="u in l.units", :key="u.id", :value="u.id", :label="u.display_name")
+            td
+              input.form-control(type="number", min="0", step="any", v-model.number="l.quantity", @change="quantityChange(l)")
+            td
+              span(:class="l.available < baseQty(l) ? 'kt-font-danger' : ''") {{l.available}}
+              small.kt-font-muted(v-if="l.base_unit")  {{l.base_unit.display_name}}
+            td(v-if="form.leg === 2")
+              table.table.table-sm.mb-0(v-if="l.lots.length")
+                tr(v-for="lot in l.lots", :key="lot.id")
+                  td(style="font-size:12px;") Lô {{lot.batch_id || lot.id}} · HSD {{fmtDate(lot.expired_date)}} · {{lot.location_name}} · còn {{lot.qty_instock}}
+                  td(style="width:110px;")
+                    input.form-control.form-control-sm(type="number", min="0", step="any", :max="lot.qty_instock", v-model.number="lot.pick")
+              small(:class="lotSum(l) === baseQty(l) ? 'kt-font-success' : 'kt-font-danger'", v-if="l.lots.length") Tổng lô {{lotSum(l)}} / {{baseQty(l)}}
+            td
+              button.btn.btn-sm.btn-clean.btn-icon(@click="lines.splice(i, 1)", title="Xoá dòng")
+                i.la.la-trash
+      .p-3
+        button.btn.btn-sm.btn-outline-brand(@click="addLine") + Thêm dòng
+
+  .kt-portlet
+    .kt-portlet__body
+      .alert.alert-danger(v-if="errors.length")
+        div(v-for="e in errors") {{e}}
+      .alert.alert-success(v-if="result")
+        div
+          | Đã tạo phiếu
+          b {{result.inventory_code}}
+          |  + vận đơn
+          b {{result.tp_order_code}}
+          span(v-if="result.status === 'ready'")  — đã chuyển Sẵn sàng, đang gửi XECA.
+          span(v-else)  — còn NHÁP: {{result.error}}. Vào "Vận đơn gửi XECA" bấm "Thử lại".
+        a(href=url('integ-xeca-links')) Xem trạng thái gửi XECA
+      button.btn.btn-brand(:disabled="busy", @click="submit")
+        span(v-if="busy") Đang tạo...
+        span(v-else) Tạo và gửi XECA
+block css
+  link(rel='stylesheet', href='/vendors/vue-element/chalk.css')
+block script
+  //- Element UI và model-search không nằm trong bundle chung: trang nào dùng phải tự nạp (như warehouse/storer.pug).
+  script(src="/vendors/vue-element/element.min.js")
+  script(src="/themes/metronic/app/components.js")
+  script.
+    function uuid(){
+      if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+      return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c){
+        var r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+      });
+    }
+    var app = new Vue({
+      el: '#vueapp',
+      data: {
+        opts: {storers: [], warehouses: [], customers: [], sn: null},
+        form: {leg: 1, owner: null, source: null, customer: null, planned_date: new Date().toISOString().slice(0, 10),
+          receiver_name: '', receiver_phone: '', notes: ''},
+        lines: [], errors: [], result: null, busy: false, clientRef: uuid(), seq: 0
+      },
+      created: function(){ this.loadOptions(); },
+      methods: {
+        call: function(method, args){
+          return this.$http.post('#{url("common-model-execute")}', {model: 'xeca.link', method: method, args: args})
+            .then(function(res){ if (!res.body.ok) throw new Error(res.body.message); return res.body.result; });
+        },
+        setLeg: function(leg){ this.form.leg = leg; this.form.customer = null; this.resetLines(); this.loadOptions(); },
+        loadOptions: function(){
+          var vm = this;
+          vm.call('request_options', [vm.form.leg]).then(function(o){
+            vm.opts = Object.assign({storers: [], warehouses: [], customers: [], sn: null}, o);
+            if (!vm.form.owner && o.storers.length){
+              var bt = o.storers.find(function(s){ return s.code === 'BTCOM'; });
+              vm.form.owner = (bt || o.storers[0]).id;
+            }
+            if (vm.form.leg === 1 && !vm.form.source && o.warehouses && o.warehouses.length) vm.form.source = o.warehouses[0].id;
+            if (!vm.lines.length) vm.addLine();
+          }).catch(function(e){ vm.errors = [e.message]; });
+        },
+        warehouse: function(){ return this.form.leg === 1 ? this.form.source : (this.opts.sn && this.opts.sn.id); },
+        customerChange: function(){
+          var c = this.opts.customers.find(function(x){ return x.id === this.form.customer; }, this);
+          if (c){ this.form.receiver_name = c.receiver_name; this.form.receiver_phone = c.receiver_phone; }
+        },
+        addLine: function(){ this.lines.push({key: ++this.seq, product: null, unit: null, quantity: 0, units: [], base_unit: null, available: 0, lots: []}); },
+        resetLines: function(){ this.lines = []; this.addLine(); this.result = null; },
+        unitOf: function(l){ return l.units.find(function(u){ return u.id === l.unit; }); },
+        baseQty: function(l){
+          var u = this.unitOf(l); if (!u) return 0;
+          var q = Number(l.quantity) || 0;
+          return Math.round((Number(u.factor) >= 1 ? q * Number(u.factor) : q / Number(u.rate)) * 1000) / 1000;
+        },
+        lotSum: function(l){ return Math.round(l.lots.reduce(function(s, x){ return s + (Number(x.pick) || 0); }, 0) * 1000) / 1000; },
+        loadStock: function(l){
+          var vm = this;
+          if (!l.product || !vm.form.owner || !vm.warehouse()) return;
+          var q = vm.form.leg === 2 ? vm.baseQty(l) : 0;
+          vm.call('request_stock', [{owner: vm.form.owner, warehouse: vm.warehouse(), product: l.product, quantity: q}]).then(function(r){
+            l.units = r.units; l.base_unit = r.base_unit; l.available = r.available;
+            if (!l.unit || vm.form.leg === 2) l.unit = r.base_unit ? r.base_unit.id : (r.units[0] && r.units[0].id);
+            var pick = {};
+            (r.fefo || []).forEach(function(f){ pick[f.source_line] = f.qty; });
+            l.lots = vm.form.leg === 2 ? r.lots.map(function(x){ return Object.assign({pick: pick[x.id] || 0}, x); }) : [];
+          }).catch(function(e){ toastr.error(e.message); });
+        },
+        productChange: function(l){ l.unit = null; this.loadStock(l); },
+        quantityChange: function(l){ if (this.form.leg === 2) this.loadStock(l); },
+        fmtDate: function(d){ return d ? new Date(d).toLocaleDateString('vi-VN') : '—'; },
+        submit: function(){
+          var vm = this;
+          vm.errors = []; vm.result = null;
+          var data = {leg: vm.form.leg, owner: vm.form.owner, planned_date: vm.form.planned_date, client_ref: vm.clientRef,
+            receiver_name: vm.form.receiver_name, receiver_phone: vm.form.receiver_phone,
+            lines: vm.lines.filter(function(l){ return l.product; }).map(function(l){
+              var line = {product: l.product, unit: l.unit, quantity: Number(l.quantity)};
+              if (vm.form.leg === 2) line.lots = l.lots.filter(function(x){ return Number(x.pick) > 0; })
+                .map(function(x){ return {source_line: x.id, qty: Number(x.pick)}; });
+              return line;
+            })};
+          if (vm.form.notes) data.notes = vm.form.notes;
+          if (vm.form.leg === 1) data.source = vm.form.source; else data.customer = vm.form.customer;
+          vm.busy = true;
+          vm.call('create_request', [data]).then(function(r){
+            vm.result = r;
+            if (r.status === 'ready') toastr.success('Đã tạo và gửi XECA: ' + r.tp_order_code);
+            else toastr.warning('Đã tạo nhưng còn nháp: ' + r.tp_order_code);
+            vm.clientRef = uuid(); // form mới → yêu cầu mới
+            vm.resetLines(); vm.result = r;
+          }).catch(function(e){ vm.errors = String(e.message).split('; '); })
+            .then(function(){ vm.busy = false; });
+        }
+      }
+    });

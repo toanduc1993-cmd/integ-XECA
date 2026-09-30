@@ -1,0 +1,82 @@
+extends /layout
+block vars
+  - var title = "Vận đơn gửi XECA"
+block subheader
+  #kt_subheader.kt-subheader.kt-grid__item
+    .kt-subheader__main
+      h3.kt-subheader__title #{title}
+    .kt-subheader__toolbar
+      select.form-control.form-control-sm.mr-2(v-model="filter", style="width:200px;", @change="load")
+        option(value="") Tất cả
+        option(value="error") Đang lỗi gửi
+        option(value="1") Chặng 1 (HN → Kho SN)
+        option(value="2") Chặng 2 (Kho SN → Bưu điện)
+      button.btn.btn-sm.btn-brand(@click="load") Tải lại
+block main
+  .kt-portlet
+    .kt-portlet__body.kt-portlet__body--fit
+      table.table.table-striped.table-hover
+        thead
+          tr
+            th Vận đơn
+            th Chặng
+            th Phiếu kho
+            th Mã XECA
+            th Trạng thái XECA
+            th Lỗi gần nhất
+            th Cập nhật
+            th
+        tbody
+          tr(v-for="r in rows", :key="r.tp_order")
+            td {{r.tp_order_code || r.tp_order}}
+            td {{r.leg}}
+            td {{r.inventory_code || r.inventory}}
+            td {{r.xeca_code}}
+            td {{r.xeca_status}}
+            td.kt-font-danger(style="max-width:320px; font-size:12px;") {{r.last_error}}
+            td {{fmt(r.updated_at)}}
+            td(style="white-space:nowrap;")
+              button.btn.btn-sm.btn-brand.mr-1(v-if="r.tp_order_status === 1", @click="continueRequest(r)", title="Vận đơn còn nháp: giữ lô (chặng 2) rồi chuyển Sẵn sàng") Thử lại
+              button.btn.btn-sm.btn-outline-brand.mr-1(v-else, @click="resend(r)") Gửi lại
+              button.btn.btn-sm.btn-outline-warning(v-if="r.leg === 1", @click="closeShortage(r)") Chốt chênh lệch
+          tr(v-if="!rows.length")
+            td.kt-font-muted(colspan="8") Chưa có vận đơn nào gửi XECA
+block script
+  script.
+    var app = new Vue({
+      el: '#vueapp',
+      data: {rows: [], filter: ''},
+      created: function(){ this.load(); },
+      methods: {
+        call: function(model, method, args){
+          return this.$http.post('#{url("common-model-execute")}', {model: model, method: method, args: args})
+            .then(function(res){ if (!res.body.ok) throw new Error(res.body.message); return res.body.result; });
+        },
+        load: function(){
+          var vm = this, d = [];
+          if (vm.filter === 'error') d.push(['xeca_link.last_error', '!=', null]);
+          else if (vm.filter) d.push(['xeca_link.leg', '=', parseInt(vm.filter, 10)]);
+          vm.call('xeca.link', 'search', [d, {limit: 200, orderBy: ['updated_at', 'DESC'], includes: ['tp_order', 'inventory'],
+            fields: ['*', 'tp_order.code', 'tp_order.status', 'inventory.code']}])
+            .then(function(r){ vm.rows = r; }).catch(function(e){ toastr.error(e.message); });
+        },
+        resend: function(r){
+          var vm = this;
+          vm.call('xeca.link', 'resend', [r.tp_order]).then(function(){ toastr.success('Đã xếp hàng gửi lại'); setTimeout(vm.load, 2000); })
+            .catch(function(e){ toastr.error(e.message); });
+        },
+        continueRequest: function(r){
+          var vm = this;
+          vm.call('xeca.link', 'continue_request', [r.tp_order]).then(function(){ toastr.success('Đã chuyển Sẵn sàng, đang gửi XECA'); setTimeout(vm.load, 2000); })
+            .catch(function(e){ toastr.error(e.message); vm.load(); });
+        },
+        closeShortage: function(r){
+          var vm = this;
+          var reason = prompt('Chốt phần đã xuất nhưng Kho SN không nhận được là HAO HỤT. Lý do:');
+          if (!reason) return;
+          vm.call('wh.inventory', 'close_shortage', [r.inventory, [], reason]).then(function(x){ toastr.success('Đã chốt ' + x.closed + ' dòng'); vm.load(); })
+            .catch(function(e){ toastr.error(e.message); });
+        },
+        fmt: function(ts){ return ts ? new Date(ts).toLocaleString('vi-VN') : ''; }
+      }
+    });

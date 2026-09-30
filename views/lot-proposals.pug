@@ -1,0 +1,74 @@
+extends /layout
+block vars
+  - var title = "Đề xuất đổi lô từ Sao Nghệ"
+block subheader
+  #kt_subheader.kt-subheader.kt-grid__item
+    .kt-subheader__main
+      h3.kt-subheader__title #{title}
+    .kt-subheader__toolbar
+      select.form-control.form-control-sm.mr-2(v-model="status", style="width:160px;", @change="load")
+        option(value="pending") Chờ duyệt
+        option(value="approved") Đã duyệt
+        option(value="rejected") Đã từ chối
+block main
+  .kt-portlet
+    .kt-portlet__body
+      p.kt-font-muted Duyệt = nhả lô đang giữ của dòng. Sau đó giữ lại lô khác trên phiếu xuất và chuyển vận đơn về Mới → Sẵn sàng để gửi cập nhật sang XECA.
+    .kt-portlet__body.kt-portlet__body--fit
+      table.table.table-striped
+        thead
+          tr
+            th Vận đơn
+            th Dòng phiếu
+            th Lô đang giữ
+            th Lý do
+            th Lô đề xuất
+            th Ảnh
+            th Thời điểm
+            th
+        tbody
+          tr(v-for="r in rows", :key="r.id")
+            td {{r.tp_order_code || r.tp_order}}
+            td {{r.inventory_line}}
+            td {{r.line_source}}
+            td {{r.reason}}
+            td {{r.suggested_lot}}
+            td
+              a.mr-1(v-for="p in (r.photos || [])", :href="p.url", target="_blank") [ảnh]
+            td {{fmt(r.created_at)}}
+            td(style="white-space:nowrap;")
+              template(v-if="r.status === 'pending'")
+                button.btn.btn-sm.btn-brand.mr-1(@click="approve(r)") Duyệt
+                button.btn.btn-sm.btn-outline-danger(@click="reject(r)") Từ chối
+              span(v-else) {{r.decided_by}} · {{r.decision_note}}
+          tr(v-if="!rows.length")
+            td.kt-font-muted(colspan="8") Không có đề xuất
+block script
+  script.
+    var app = new Vue({
+      el: '#vueapp',
+      data: {rows: [], status: 'pending'},
+      created: function(){ this.load(); },
+      methods: {
+        call: function(method, args){
+          return this.$http.post('#{url("common-model-execute")}', {model: 'xeca.lot.proposal', method: method, args: args})
+            .then(function(res){ if (!res.body.ok) throw new Error(res.body.message); return res.body.result; });
+        },
+        load: function(){
+          var vm = this;
+          vm.call('search', [[['xeca_lot_proposal.status', '=', vm.status]], {limit: 200, orderBy: ['created_at', 'DESC'],
+            includes: ['tp_order'], fields: ['*', 'tp_order.code']}])
+            .then(function(r){ vm.rows = r; }).catch(function(e){ toastr.error(e.message); });
+        },
+        approve: function(r){
+          var vm = this, note = prompt('Ghi chú duyệt (không bắt buộc):') || '';
+          vm.call('approve', [r.id, note]).then(function(x){ toastr.success(x.next); vm.load(); }).catch(function(e){ toastr.error(e.message); });
+        },
+        reject: function(r){
+          var vm = this, note = prompt('Lý do từ chối:');
+          if (!note) return;
+          vm.call('reject', [r.id, note]).then(function(){ vm.load(); }).catch(function(e){ toastr.error(e.message); });
+        },
+        fmt: function(ts){ return ts ? new Date(ts).toLocaleString('vi-VN') : ''; }
+      }
+    });

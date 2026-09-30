@@ -1,0 +1,114 @@
+# integ-xeca — Tích hợp XECA Kho vận
+
+Luồng BTCOM → Kho Sao Nghệ → bưu điện (VNPOST):
+- BTCOM chỉ tạo **phiếu kho + vận đơn** trên Lilog, với đơn vị vận chuyển XECA.
+- XECA Kho vận thực thi các bước 3–20 và báo trạng thái về.
+- Lilog tự `ship` / `receive` phiếu kho theo số thực tế.
+- **Lilog là chủ tồn kho, lô, hạn dùng** (ADR XK-0002 bên repo XECA).
+
+Tài liệu gốc (repo `xeca-khovan`):
+- `docs/xeca/plans/PLAN-lilog-btcom-tich-hop-xeca.md`
+- `docs/xeca/spec/SPEC-lilog-btcom-tich-hop.md`
+- ADR XK-0002, XK-0003
+
+## Thành phần
+
+| Thành phần | Vai trò |
+|---|---|
+| `providers/xeca-khovan.js` | Service Provider: gọi `POST {baseUrl}/api/v2/kv.request/ingest` (HTTP Basic), xác thực webhook |
+| `lib/payload.js` | Dựng envelope. Chặng 1: 1 dòng XECA = 1 dòng phiếu. Chặng 2: tách theo **lô đã giữ**, `source_line_id = "{dòng}:{dòng lô nguồn}"`. Không gửi giá |
+| `worker.js` + `lib/push.js` | Vận đơn carrier `xeca` chuyển READY → `created` / `updated`; chuyển CANCELLED → `cancelled`. Queue `xeca-push`, retry 10 lần |
+| `index.js` | `POST /integ/xeca/:provider/events`: nhận sự kiện, xác thực `Bearer <webhookToken>` |
+| `lib/handlers.js` | Xử lý sự kiện dưới tài khoản dịch vụ; chỉ gọi method có sẵn (`ship`, `receive`, `write`, `tp.order._update_status`) |
+| `models/xeca.link` / `xeca.event.inbox` / `xeca.lot.proposal` | Liên kết vận đơn ↔ XECA; nhật ký sự kiện (idempotent theo `event_id`, thứ tự theo `seq`); đề xuất đổi lô |
+| `views/request-new.pug` + `lib/request.js`, `lib/create-request.js` | **Tạo yêu cầu XECA** — bước 1 (chặng 1) và bước 14 (chặng 2) trên một màn: tạo phiếu kho + vận đơn (1 transaction, chủ hàng chung), giữ lô chặng 2 (FEFO gợi ý, sửa được), chuyển Sẵn sàng. Quyền `integ_xeca_create`. SPEC-lilog-btcom-tich-hop §7 |
+| `views/links.pug`, `views/lot-proposals.pug` | Menu Vận chuyển → XECA: vận đơn gửi XECA (gửi lại, **thử lại** vận đơn còn nháp, chốt chênh lệch); duyệt đổi lô |
+| `wh.inventory.close_shortage()` (module warehouse) | Chốt phần đã xuất mà kho đích không nhận là hao hụt (quyền `wh_inv_close_shortage`) |
+
+## Cài đặt
+
+### Cách nhanh — script
+
+Sau bước 1–2 bên dưới (bật module, chạy migration), script `scripts/setup-xeca.js` làm luôn các bước 3–5 và phần setting:
+- tạo Kho SN và vị trí nhận;
+- tạo đơn vị vận chuyển XECA;
+- tạo `svc-xeca` (không admin), role, gán kho HN + SN và chủ hàng;
+- thêm quyền XECA cho role vận hành;
+- ghi các setting `integ.xeca.*`.
+
+Script mặc định **chạy thử**; phải có `--apply` mới ghi. Toàn bộ nằm trong 1 transaction. Chạy lại nhiều lần không sinh dữ liệu trùng.
+
+```bash
+node modules/integ-xeca/scripts/setup-xeca.js --hn <mã kho tổng HN> --ops-role "<role vận hành BTCOM>"          # xem trước
+node modules/integ-xeca/scripts/setup-xeca.js --hn <mã kho tổng HN> --ops-role "<role vận hành BTCOM>" --apply
+```
+
+- **Tham số khác:** `--sn-code` (mặc định `XECA_SN`), `--sn-name` (mặc định `Xeca - Kho Sao Nghệ`), `--sn-location` (mặc định `XECA_SN-01`; mã vị trí là duy nhất toàn hệ thống), `--storer` (mặc định `BTCOM`), `--svc-user`, `--svc-role`, `--provider-id`, `--reset-password`.
+- **Mật khẩu:** tài khoản dịch vụ không dùng để đăng nhập (handler nạp theo username). Script sinh mật khẩu ngẫu nhiên 32 byte, chỉ lưu bản băm, không in ra. Muốn xoay mật khẩu thì chạy với `--reset-password`.
+- **Không tạo Service Provider** vì cần thông tin bí mật và phải được mã hoá. Script chỉ kiểm tra và nhắc làm bước 6 trên UI.
+
+### Từng bước (làm tay)
+
+1. Thêm `'integ-xeca'` vào `config.modules`, sau `transport`, trước `nofrontend`.
+2. Tạo bảng: chạy `npm run migrate` (migration `1793100000001_integ-xeca`), **hoặc** `node scripts/setup.js db --sync --module integ-xeca`. Cách thứ hai dùng khi DB chưa theo kịp các migration upstream; model tự tạo đủ index trong `sync()`/`init()`, nên chạy migration sau đó cũng không tạo trùng.
+3. **Kho Sao Nghệ:** tạo kho và **1 vị trí nhận** (ví dụ `SN-01`). Ghi id vào setting `integ.xeca.sn_warehouse` và `integ.xeca.sn_location`.
+4. **Đơn vị vận chuyển:** tạo `tp.carrier` với provider **XECA Kho vận** (`xeca`).
+5. **Tài khoản dịch vụ** `svc-xeca` (setting `integ.xeca.service_user`), **không phải admin**:
+   - Role gồm `wh_inv_ship`, `wh_inv_receive`, `wh_inv_create`, `wh_view`, `tp_view`.
+   - `wh.warehouse.user`: gán vào Kho tổng HN và Kho Sao Nghệ với role trên.
+   - `wh.storer.user`: gán chủ hàng BTCOM.
+6. **Service Provider** id `xeca-khovan` (setting `integ.xeca.provider`), class `xeca-khovan`:
+   - `baseUrl`, `username` / `password` (tài khoản `svc-lilog-btcom` trên XECA, quyền `kv_integration`), `webhookToken`, `timeoutMs`.
+   - Bấm **Test** để kiểm tra kết nối.
+7. **Phía XECA:** Service Provider `xeca-lilog-btcom`, `mode = http`, `url = {Lilog}/integ/xeca/xeca-khovan/events`, `token` = `webhookToken` ở bước 6.
+
+Chưa có carrier `xeca` hoặc provider thì không có luồng nào chạy. Lilog vẫn chạy như cũ.
+
+## Quy ước và quyết định
+
+- **Thời điểm đẩy:** tự động khi vận đơn chuyển READY. Có nút "Gửi lại" khi lỗi.
+- **Đơn vị:** số lượng theo **đơn vị của dòng phiếu**.
+- **Chặng 1, bước 7 (tài xế XECA nhận hàng):**
+  - Xuất theo **số thực nhận**. Lilog chọn lô FIFO và tự tách dòng theo lô. Phần thiếu vẫn ở kho HN.
+  - Bước 12 nhập vào vị trí Kho SN, **giữ `batch_id` gốc**. Phần thiếu dùng "Chốt chênh lệch".
+- **Chặng 2:**
+  - Dòng phải **đang giữ lô** (`hold`) trước khi chuyển READY.
+  - **Thứ tự trên giao diện:** tạo phiếu xuất → tạo vận đơn, "Thêm từ phiếu xuất/nhập" → quay lại phiếu, chọn lô và **Tạm giữ đủ số lượng** → vận đơn bấm "Chuẩn bị xong".
+    - Hộp thoại "Thêm từ phiếu" chỉ liệt kê dòng ở trạng thái Mới, nên phải thêm vào vận đơn **trước** khi giữ lô.
+    - Lỡ bấm "Chuẩn bị xong" trước khi giữ lô: việc gửi sang XECA báo lỗi "phải giữ lô". Giữ lô rồi bấm "Gửi lại" ở màn Vận đơn gửi XECA.
+  - XECA chỉ cho xuất **đúng số lệnh**. Lệch thì Sao Nghệ gửi đề xuất đổi lô, BTCOM duyệt → nhả lô → giữ lại → Mới → Sẵn sàng (gửi `updated`).
+  - Bưu điện nhận thiếu hoặc từ chối → tạo **phiếu nhập trả nháp** (type 12) vào Kho SN, reference `XECA-TRA-{vận đơn}`. BTCOM xác nhận khi hàng về.
+- **Lô XECA ghi ở b12** chỉ dùng để đối chiếu: `batch_id` của Lilog là **id dòng nhập gốc**, không phải chữ. Lệch thì ghi lịch sử và thông báo.
+- **Mã phản hồi của webhook:**
+
+  | Mã | Ý nghĩa |
+  |---|---|
+  | 200 | Xử lý xong hoặc trùng |
+  | 400 / 404 / 422 | Dữ liệu sai, XECA không retry |
+  | 409 | Chờ sự kiện `seq` trước |
+  | 5xx | Lỗi tạm thời, XECA retry |
+
+- **BTCOM v3:** worker `btcom_v3` hiện có **vẫn đẩy** phiếu chuyển kho HN → SN và phiếu xuất từ SN sang BTCOM v3 (đã xác nhận khi test). BTCOM v3 cần có ánh xạ Kho Sao Nghệ.
+
+## Kiểm thử
+
+- **Unit:** `node --test modules/integ-xeca/test/`. Gồm payload, provider, chọn sự kiện, handler (trùng, thứ tự, tách lô, xuất lệch).
+- **Đầu cuối (28/09/2026):** Lilog nhánh này ↔ XECA Kho vận chạy cục bộ, qua API thật của hai hệ.
+  - **Chặng 1 — 18/18:**
+    - xuất 70/80 tách 2 lô;
+    - tồn HN 100 → 30;
+    - nhập SN 69, giữ đúng lô;
+    - chốt hao hụt 1;
+    - gửi lại sự kiện không xuất thêm;
+    - sai token trả 401.
+  - **Chặng 2 — 12/12:**
+    - giữ lô;
+    - gửi theo lô;
+    - đề xuất đổi lô;
+    - chặn xuất lệch;
+    - xuất đúng lô;
+    - giao thiếu 2 → phiếu nhập trả nháp;
+    - vận đơn hoàn tất.
+- **Lỗi upstream gặp khi dựng DB trống** (không sửa trong nhánh này):
+  - `pu.order.plan.compare()` trùng tên hàm sắp xếp của ORM, làm `db --sync` gãy;
+  - module ghi `res_enum` / `sys_log` trước khi bảng tồn tại.
