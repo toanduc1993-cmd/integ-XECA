@@ -17,7 +17,7 @@ const root = {
     name: 'Tích hợp XECA Kho vận',
     permissions: p,
     router: core.Router(),
-    models: ['xeca.link', 'xeca.event.inbox', 'xeca.lot.proposal'],
+    models: ['xeca.hub', 'xeca.link', 'xeca.event.inbox', 'xeca.lot.proposal'],
 };
 
 root.install = async function(db){
@@ -25,8 +25,6 @@ root.install = async function(db){
     const base = {category: 'integ.xeca', module: 'integ-xeca'};
     const settings = [
         {id: KEYS.PROVIDER, name: 'XECA - Service Provider', description: 'ID bản ghi System → Service Providers (class xeca-khovan)', datatype: 'string', _value: 'xeca-khovan'},
-        {id: KEYS.SN_WAREHOUSE, name: 'XECA - Kho Sao Nghệ', description: 'ID kho (wh.warehouse) Kho Sao Nghệ', datatype: 'number', _value: '0'},
-        {id: KEYS.SN_LOCATION, name: 'XECA - Vị trí nhận tại Kho Sao Nghệ', description: 'ID vị trí (wh.location) để nhập kho b12', datatype: 'number', _value: '0'},
         {id: KEYS.SERVICE_USER, name: 'XECA - Tài khoản dịch vụ', description: 'Username xử lý sự kiện từ XECA', datatype: 'string', _value: 'svc-xeca'},
     ];
     for (const s of settings){
@@ -85,6 +83,7 @@ function render(view, perm){
 const rt = new RouteBuilder(root.prefix);
 rt.get('integ-xeca-request-new', '/requests/new', render('request-new', p.CREATE));
 rt.get('integ-xeca-links', '/links', render('links', p.VIEW));
+rt.get('integ-xeca-hubs', '/hubs', render('hubs', p.MANAGE));
 rt.get('integ-xeca-lot-proposals', '/lot-proposals', render('lot-proposals', p.VIEW));
 rt.build(root.router);
 
@@ -93,6 +92,7 @@ modTransport.nav.register([
         {text: 'Tạo yêu cầu XECA', id: 'integ-xeca-request-new', url: 'integ-xeca-request-new', p: p.CREATE},
         {text: 'Vận đơn gửi XECA', id: 'integ-xeca-links', url: 'integ-xeca-links', p: p.VIEW},
         {text: 'Đề xuất đổi lô', id: 'integ-xeca-lot-proposals', url: 'integ-xeca-lot-proposals', p: p.VIEW},
+        {text: 'Kho trung chuyển', id: 'integ-xeca-hubs', url: 'integ-xeca-hubs', p: p.MANAGE},
     ]},
 ]);
 

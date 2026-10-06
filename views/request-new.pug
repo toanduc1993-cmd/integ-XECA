@@ -13,8 +13,8 @@ block main
     .kt-portlet__body
       .form-group
         .btn-group
-          button.btn(:class="form.leg === 1 ? 'btn-brand' : 'btn-outline-brand'", @click="setLeg(1)") Chặng 1 · b1: Kho tổng → Kho Sao Nghệ
-          button.btn(:class="form.leg === 2 ? 'btn-brand' : 'btn-outline-brand'", @click="setLeg(2)") Chặng 2 · b14: Kho Sao Nghệ → Bưu điện
+          button.btn(:class="form.leg === 1 ? 'btn-brand' : 'btn-outline-brand'", @click="setLeg(1)") Chặng 1 · b1: Kho nguồn → Kho trung chuyển
+          button.btn(:class="form.leg === 2 ? 'btn-brand' : 'btn-outline-brand'", @click="setLeg(2)") Chặng 2 · b14: Kho trung chuyển → Bưu điện
       .row
         .col-md-3.form-group
           label Chủ hàng
@@ -24,12 +24,11 @@ block main
           label Kho nguồn
           el-select(v-model="form.source", filterable, placeholder="Chọn kho nguồn", style="width:100%", @change="resetLines")
             el-option(v-for="w in opts.warehouses", :key="w.id", :value="w.id", :label="w.label || (w.code + '.' + w.name)")
-        .col-md-3.form-group(v-if="form.leg === 1")
-          label Kho đến
-          input.form-control(:value="opts.sn ? opts.sn.name : ''", disabled)
-        .col-md-3.form-group(v-if="form.leg === 2")
-          label Kho xuất
-          input.form-control(:value="opts.sn ? opts.sn.name : ''", disabled)
+        //- Kho trung chuyển của đối tác (Sao Nghệ, Văn Minh…) — ADR XK-0006
+        .col-md-3.form-group
+          label {{form.leg === 1 ? 'Kho trung chuyển đến' : 'Kho trung chuyển xuất'}}
+          el-select(v-model="form.hub", placeholder="Chọn kho trung chuyển", style="width:100%", @change="resetLines")
+            el-option(v-for="h in opts.hubs", :key="h.id", :value="h.id", :label="h.partner + ' · ' + h.name")
         .col-md-3.form-group(v-if="form.leg === 2")
           label Điểm VNPOST nhận
           el-select(v-model="form.customer", filterable, placeholder="Chọn điểm VNPOST", style="width:100%", @change="customerChange")
@@ -120,8 +119,8 @@ block script
     var app = new Vue({
       el: '#vueapp',
       data: {
-        opts: {storers: [], warehouses: [], customers: [], sn: null},
-        form: {leg: 1, owner: null, source: null, customer: null, planned_date: new Date().toISOString().slice(0, 10),
+        opts: {storers: [], warehouses: [], customers: [], hubs: []},
+        form: {leg: 1, owner: null, source: null, hub: null, customer: null, planned_date: new Date().toISOString().slice(0, 10),
           receiver_name: '', receiver_phone: '', notes: ''},
         lines: [], errors: [], result: null, busy: false, clientRef: uuid(), seq: 0
       },
@@ -135,7 +134,8 @@ block script
         loadOptions: function(){
           var vm = this;
           vm.call('request_options', [vm.form.leg]).then(function(o){
-            vm.opts = Object.assign({storers: [], warehouses: [], customers: [], sn: null}, o);
+            vm.opts = Object.assign({storers: [], warehouses: [], customers: [], hubs: []}, o);
+            if (!vm.form.hub && vm.opts.hubs.length) vm.form.hub = vm.opts.hubs[0].id; // 1 hub thì tự chọn
             if (!vm.form.owner && o.storers.length){
               var bt = o.storers.find(function(s){ return s.code === 'BTCOM'; });
               vm.form.owner = (bt || o.storers[0]).id;
@@ -144,7 +144,11 @@ block script
             if (!vm.lines.length) vm.addLine();
           }).catch(function(e){ vm.errors = [e.message]; });
         },
-        warehouse: function(){ return this.form.leg === 1 ? this.form.source : (this.opts.sn && this.opts.sn.id); },
+        hubWarehouse: function(){
+          var h = this.opts.hubs.find(function(x){ return x.id === this.form.hub; }, this);
+          return h ? h.warehouse : null;
+        },
+        warehouse: function(){ return this.form.leg === 1 ? this.form.source : this.hubWarehouse(); },
         customerChange: function(){
           var c = this.opts.customers.find(function(x){ return x.id === this.form.customer; }, this);
           if (c){ this.form.receiver_name = c.receiver_name; this.form.receiver_phone = c.receiver_phone; }
@@ -185,6 +189,7 @@ block script
               return line;
             })};
           if (vm.form.notes) data.notes = vm.form.notes;
+          data.hub = vm.form.hub;
           if (vm.form.leg === 1) data.source = vm.form.source; else data.customer = vm.form.customer;
           vm.busy = true;
           vm.call('create_request', [data]).then(function(r){

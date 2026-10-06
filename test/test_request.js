@@ -4,7 +4,8 @@ const R = require('../lib/request');
 const C = require('../lib/create-request');
 
 const REF = '9b2f6c1e-3d4a-4b5c-8d9e-0f1a2b3c4d5e';
-const base = (over = {}) => Object.assign({leg: 1, owner: 20, source: 2, planned_date: '2026-10-01', receiver_name: 'Kho SN',
+const HUB = '6f1c2d3e-4a5b-4c6d-8e7f-901234567890';
+const base = (over = {}) => Object.assign({leg: 1, owner: 20, hub: HUB, source: 2, planned_date: '2026-10-01', receiver_name: 'Kho SN',
     receiver_phone: '0912345678', client_ref: REF, lines: [{product: 51842, unit: 124, quantity: 11}]}, over);
 const invalid = fn => assert.throws(fn, e => e instanceof R.RequestError && e.code === 'XECA_REQUEST_INVALID');
 
@@ -122,7 +123,7 @@ function fakeModel({routes = [], perms = ['tp_create_torder', 'tp_status_20', 'w
 }
 
 const CONFIG_ROUTES = [
-    ['SELECT _value FROM res_setting', [{_value: '173'}]],
+    ['SELECT h.id, h.warehouse', [{id: HUB, warehouse: 173, code: 'XECA_SN', name: 'Kho Sao Nghệ', partner: 'Sao Nghệ'}]],
     ["SELECT id FROM tp_carrier WHERE provider = 'xeca'", [{id: 13}]],
     ['SELECT id FROM wh_warehouse WHERE type', [{id: 1}]],
     ['SELECT id, name, address FROM wh_warehouse', [{id: 2, name: 'Kho', address: 174}]],
@@ -140,6 +141,12 @@ describe('Tạo yêu cầu XECA — điều phối', () => {
         assert.equal(r.duplicate, true);
         assert.equal(r.status, 'ready');
         assert.ok(!calls.some(c => c.sql === 'BEGIN'));
+    });
+
+    it('should reject an unknown hub and a leg-1 source that is itself a hub', async () => {
+        const {model} = fakeModel({routes: CONFIG_ROUTES});
+        await assert.rejects(C.createRequest(model, base({hub: '00000000-0000-4000-8000-000000000000'})), e => /Kho trung chuyển không tồn tại/.test(e.message));
+        await assert.rejects(C.createRequest(model, base({source: 173})), e => /không được là kho trung chuyển/.test(e.message));
     });
 
     it('should reject when the user lacks the transport permissions', async () => {

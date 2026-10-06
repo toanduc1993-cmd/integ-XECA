@@ -6,15 +6,31 @@ const SN = 7;
 const row = (over = {}) => Object.assign({id: 11, product_code: 'GAO25', product_name: 'Gạo 25kg', unit_code: 'BAO',
     quantity: 40, qty_base: 40, weight_kg: 1000, status: payload.LINE_STATUS.NEW}, over);
 
-describe('XECA payload — xác định chặng', () => {
-    it('should detect leg 1 for INTERNAL transfers into Kho SN and leg 2 for SHIP from Kho SN', () => {
-        assert.equal(payload.detectLeg({operation: 5, destination: SN, source: 1, code: 'A'}, SN), 1);
-        assert.equal(payload.detectLeg({operation: 2, source: SN, destination: 3, code: 'B'}, SN), 2);
+describe('XECA payload — xác định chặng theo kho trung chuyển (ADR XK-0006)', () => {
+    const HUBS = [
+        {id: 'h1', warehouse: SN, code: 'XECA_SN', name: 'Kho Sao Nghệ', partner: 'Sao Nghệ'},
+        {id: 'h2', warehouse: 42, code: 'VM_HUB', name: 'Kho Văn Minh', partner: 'Văn Minh'},
+    ];
+    it('should detect leg 1 into any hub and leg 2 out of any hub, returning the hub', () => {
+        assert.deepEqual(payload.detectLeg({operation: 5, destination: SN, source: 1, code: 'A'}, HUBS), {leg: 1, hub: HUBS[0]});
+        assert.deepEqual(payload.detectLeg({operation: 2, source: SN, destination: 3, code: 'B'}, HUBS), {leg: 2, hub: HUBS[0]});
+        assert.equal(payload.detectLeg({operation: 5, destination: 42, source: 1, code: 'E'}, HUBS).hub.partner, 'Văn Minh');
     });
 
-    it('should reject other documents and missing Kho SN config', () => {
-        assert.throws(() => payload.detectLeg({operation: 2, source: 1, code: 'C'}, SN), e => e.code === 'PAYLOAD_INVALID');
-        assert.throws(() => payload.detectLeg({operation: 5, destination: SN, code: 'D'}, null), e => /sn_warehouse/.test(e.details.join()));
+    it('should reject documents not touching a hub, and an empty hub list', () => {
+        assert.throws(() => payload.detectLeg({operation: 2, source: 1, code: 'C'}, HUBS), e => e.code === 'PAYLOAD_INVALID');
+        assert.throws(() => payload.detectLeg({operation: 5, destination: 99, code: 'F'}, HUBS), e => e.code === 'PAYLOAD_INVALID');
+        assert.throws(() => payload.detectLeg({operation: 5, destination: SN, code: 'D'}, []), e => /kho trung chuyển/.test(e.details.join()));
+    });
+
+    it('should send hub code, partner, address and coordinates to XECA', () => {
+        const {hubPayload} = require('../lib/hubs');
+        assert.deepEqual(hubPayload({code: 'VM_HUB', name: 'Kho Văn Minh', partner: 'Văn Minh', line1: '12 QL1A', province: 'Thanh Hoá',
+            lat: '19.8', lng: '105.77'}), {code: 'VM_HUB', name: 'Kho Văn Minh', partner: 'Văn Minh', address: '12 QL1A, Thanh Hoá', lat: 19.8, lng: 105.77});
+        assert.deepEqual(hubPayload({code: 'X', name: 'X', partner: 'P', lat: null, lng: null}), {code: 'X', name: 'X', partner: 'P'});
+        const e = payload.buildEnvelope('transport_request.created', {order: {id: 1, code: 'TO.1'}, inv: {id: 2, code: 'TRF.1'}, leg: 1,
+            pickup: {name: 'a'}, drop: {name: 'b'}, lines: [], hub: {code: 'VM_HUB', name: 'Kho Văn Minh', partner: 'Văn Minh'}});
+        assert.equal(e.payload.hub.code, 'VM_HUB');
     });
 });
 

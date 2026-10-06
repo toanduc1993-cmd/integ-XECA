@@ -3,11 +3,11 @@
  *
  * Việc làm (idempotent — chạy lại không tạo trùng):
  *   1. Kiểm tra: 'integ-xeca' có trong config.modules; migration 1793100000001_integ-xeca đã chạy.
- *   2. Kho Sao Nghệ + 1 vị trí nhận.
+ *   2. Kho trung chuyển + 1 vị trí nhận.
  *   3. Đơn vị vận chuyển provider 'xeca'.
- *   4. Tài khoản dịch vụ svc-xeca (KHÔNG admin) + role + gán Kho tổng HN & Kho SN + chủ hàng.
+ *   4. Tài khoản dịch vụ svc-xeca (KHÔNG admin) + role + gán Kho tổng HN & Kho trung chuyển + chủ hàng.
  *   5. Bổ sung quyền XECA cho role vận hành BTCOM (tuỳ chọn --ops-role).
- *   6. Setting integ.xeca.* (kho SN, vị trí nhận, tài khoản dịch vụ, id provider).
+ *   6. Setting integ.xeca.* (kho trung chuyển, vị trí nhận, tài khoản dịch vụ, id provider).
  * KHÔNG tạo Service Provider 'xeca-khovan' (cần baseUrl/tài khoản/token XECA, lưu mã hoá) — làm trên UI
  * System → Settings → Service Providers, script chỉ kiểm tra và nhắc.
  *
@@ -24,9 +24,9 @@
  *
  * THAM SỐ:
  *   --hn <mã kho>            Mã kho tổng Hà Nội (bắt buộc)
- *   --sn-code <mã>           Mã Kho Sao Nghệ (mặc định XECA_SN)
- *   --sn-name <tên>          Tên Kho Sao Nghệ (mặc định "Xeca - Kho Sao Nghệ")
- *   --sn-location <mã>       Mã vị trí nhận tại Kho SN (mặc định XECA_SN-01)
+ *   --sn-code <mã>           Mã Kho trung chuyển (mặc định XECA_SN)
+ *   --sn-name <tên>          Tên Kho trung chuyển (mặc định "Xeca - Kho trung chuyển")
+ *   --sn-location <mã>       Mã vị trí nhận tại Kho trung chuyển (mặc định XECA_SN-01)
  *   --storer <mã>            Mã chủ hàng (mặc định BTCOM)
  *   --carrier-name <tên>     Tên đơn vị vận chuyển (mặc định "XECA Kho vận")
  *   --svc-user <username>    Tài khoản dịch vụ (mặc định svc-xeca)
@@ -56,7 +56,7 @@ function parseArgs(argv){
     const a = yargs(argv)
         .option('hn', {type: 'string'})
         .option('sn-code', {type: 'string', default: 'XECA_SN'})
-        .option('sn-name', {type: 'string', default: 'Xeca - Kho Sao Nghệ'})
+        .option('sn-name', {type: 'string', default: 'Xeca - Kho trung chuyển'})
         .option('sn-location', {type: 'string', default: 'XECA_SN-01'})
         .option('storer', {type: 'string', default: 'BTCOM'})
         .option('carrier-name', {type: 'string', default: 'XECA Kho vận'})
@@ -114,16 +114,16 @@ async function run(client, opts, env){
     step('Kho tổng HN', 'exists', `#${hn.id} ${hn.name}`);
     step('Chủ hàng', 'exists', `#${storer.id} ${storer.name}`);
 
-    // 2. Kho Sao Nghệ + vị trí nhận
+    // 2. Kho trung chuyển + vị trí nhận
     let sn = (await q('SELECT id, name, type, active FROM wh_warehouse WHERE code = $1', [opts.snCode]))[0];
     if (sn){
         if (sn.type !== 'warehouse') errors.push(`Kho ${opts.snCode} có type '${sn.type}', cần 'warehouse'`);
-        step('Kho Sao Nghệ', 'exists', `#${sn.id} ${sn.name}`);
+        step('Kho trung chuyển', 'exists', `#${sn.id} ${sn.name}`);
     } else {
         const r = await write(`INSERT INTO wh_warehouse (name, code, type, active) VALUES ($1, $2, 'warehouse', true) RETURNING id, name`,
             [opts.snName, opts.snCode]);
         sn = r[0] || {id: '(mới)', name: opts.snName};
-        step('Kho Sao Nghệ', 'create', `${opts.snCode} — ${opts.snName}`);
+        step('Kho trung chuyển', 'create', `${opts.snCode} — ${opts.snName}`);
     }
     // wh_location.code là UNIQUE toàn hệ thống (không riêng từng kho).
     let loc = (await q('SELECT id, name, warehouse FROM wh_location WHERE code = $1', [opts.snLocation]))[0];
@@ -132,11 +132,11 @@ async function run(client, opts, env){
         return {plan, errors, warnings, next};
     }
     if (loc){
-        step('Vị trí nhận Kho SN', 'exists', `#${loc.id} ${loc.name}`);
+        step('Vị trí nhận Kho trung chuyển', 'exists', `#${loc.id} ${loc.name}`);
     } else {
         const r = await write('INSERT INTO wh_location (name, code, warehouse) VALUES ($1, $1, $2) RETURNING id, name', [opts.snLocation, sn.id]);
         loc = r[0] || {id: '(mới)'};
-        step('Vị trí nhận Kho SN', 'create', opts.snLocation);
+        step('Vị trí nhận Kho trung chuyển', 'create', opts.snLocation);
     }
 
     // 3. Đơn vị vận chuyển XECA
@@ -220,8 +220,6 @@ async function run(client, opts, env){
 
     // 6. Setting
     const settings = [
-        ['integ.xeca.sn_warehouse', 'XECA - Kho Sao Nghệ', 'number', String(sn.id)],
-        ['integ.xeca.sn_location', 'XECA - Vị trí nhận tại Kho Sao Nghệ', 'number', String(loc.id)],
         ['integ.xeca.service_user', 'XECA - Tài khoản dịch vụ', 'string', opts.svcUser],
         ['integ.xeca.provider', 'XECA - Service Provider', 'string', opts.providerId],
     ];
@@ -236,6 +234,23 @@ async function run(client, opts, env){
                 VALUES ($1, $2, '', $3, 'integ.xeca', $4, $5)`, [id, name, MODULE, datatype, value]);
         }
         step(`Setting ${id}`, cur ? 'update' : 'create', `${cur ? cur._value + ' → ' : ''}${value}`);
+    }
+
+    // 6b. Kho trung chuyển (ADR XK-0006) — kho trung chuyển của script là 1 hub của đối tác Sao Nghệ.
+    if ((await q("SELECT to_regclass('xeca_hub') IS NOT NULL AS ok"))[0].ok){
+        const hub = (await q('SELECT id, receive_location FROM xeca_hub WHERE warehouse = $1', [sn.id]))[0];
+        if (!hub){
+            await write(`INSERT INTO xeca_hub (id, warehouse, receive_location, partner, active, created_at, updated_at)
+                VALUES (gen_random_uuid(), $1, $2, 'Sao Nghệ', true, NOW(), NOW())`, [sn.id, loc.id]);
+            step('Kho trung chuyển', 'create', `${opts.snCode} · vị trí ${loc.id} · Sao Nghệ`);
+        } else if (hub.receive_location !== loc.id){
+            await write('UPDATE xeca_hub SET receive_location = $2, updated_at = NOW() WHERE id = $1', [hub.id, loc.id]);
+            step('Kho trung chuyển', 'update', `vị trí nhận → ${loc.id}`);
+        } else {
+            step('Kho trung chuyển', 'exists', opts.snCode);
+        }
+    } else {
+        next.push('Tạo bảng xeca_hub (setup.js db --sync -m xeca.hub hoặc migration) rồi chạy lại để khai báo kho trung chuyển');
     }
 
     // 7. Service Provider (chỉ kiểm tra)

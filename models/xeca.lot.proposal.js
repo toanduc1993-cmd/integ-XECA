@@ -3,11 +3,11 @@ const auth = require('../auth');
 const {withIndexes} = require('../lib/indexes');
 
 /**
- * xeca.lot.proposal — đề xuất đổi lô / báo thiếu từ Sao Nghệ (b15), BTCOM duyệt (PLAN P3.3, P3.4).
+ * xeca.lot.proposal — đề xuất đổi lô / báo thiếu từ đối tác trung chuyển (b15), BTCOM duyệt (PLAN P3.3, P3.4).
  *
  * Duyệt  : nhả lô đang giữ của dòng (wh.inventory.release) để BTCOM giữ lại lô khác trên màn phiếu
  *          như bình thường, rồi chuyển vận đơn về Mới -> Sẵn sàng để gửi bản cập nhật sang XECA.
- * Từ chối: đánh dấu từ chối kèm lý do; vận hành XECA/Sao Nghệ soạn đúng lô đã giữ.
+ * Từ chối: đánh dấu từ chối kèm lý do; vận hành XECA/đối tác soạn đúng lô đã giữ.
  */
 class XecaLotProposal extends Model {
     constructor(db){

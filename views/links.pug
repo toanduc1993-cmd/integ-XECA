@@ -9,8 +9,8 @@ block subheader
       select.form-control.form-control-sm.mr-2(v-model="filter", style="width:200px;", @change="load")
         option(value="") Tất cả
         option(value="error") Đang lỗi gửi
-        option(value="1") Chặng 1 (HN → Kho SN)
-        option(value="2") Chặng 2 (Kho SN → Bưu điện)
+        option(value="1") Chặng 1 (HN → Kho trung chuyển)
+        option(value="2") Chặng 2 (Kho trung chuyển → Bưu điện)
       button.btn.btn-sm.btn-brand(@click="load") Tải lại
 block main
   .kt-portlet
@@ -72,7 +72,7 @@ block script
         },
         closeShortage: function(r){
           var vm = this;
-          var reason = prompt('Chốt phần đã xuất nhưng Kho SN không nhận được là HAO HỤT. Lý do:');
+          var reason = prompt('Chốt phần đã xuất nhưng Kho trung chuyển không nhận được là HAO HỤT. Lý do:');
           if (!reason) return;
           vm.call('wh.inventory', 'close_shortage', [r.inventory, [], reason]).then(function(x){ toastr.success('Đã chốt ' + x.closed + ' dòng'); vm.load(); })
             .catch(function(e){ toastr.error(e.message); });

@@ -1,0 +1,100 @@
+extends /layout
+block vars
+  - var title = "Kho trung chuyển XECA"
+block subheader
+  #kt_subheader.kt-subheader.kt-grid__item
+    .kt-subheader__main
+      h3.kt-subheader__title #{title}
+      span.kt-subheader__desc Kho của đối tác (Sao Nghệ, Văn Minh…): chặng 1 nhập vào, chặng 2 xuất ra — ADR XK-0006
+    .kt-subheader__toolbar
+      button.btn.btn-sm.btn-brand(@click="edit({active: true})") + Thêm kho trung chuyển
+block main
+  .kt-portlet
+    .kt-portlet__body.kt-portlet__body--fit
+      table.table.table-striped
+        thead
+          tr
+            th Đối tác
+            th Kho
+            th Vị trí nhận (b12)
+            th Địa chỉ / toạ độ
+            th Hoạt động
+            th
+        tbody
+          tr(v-for="h in hubs", :key="h.id")
+            td {{h.partner}}
+            td {{h.code}} · {{h.name}}
+            td {{locationName(h.receive_location)}}
+            td(style="font-size:12px;")
+              div {{[h.line1, h.ward, h.district, h.province].filter(Boolean).join(', ') || '—'}}
+              div(:class="h.lat ? 'kt-font-muted' : 'kt-font-danger'") {{h.lat ? (h.lat + ', ' + h.lng) : 'Chưa có toạ độ — XECA dùng toạ độ cấu hình chung'}}
+            td
+              span.kt-badge.kt-badge--inline(:class="h.active ? 'kt-badge--success' : 'kt-badge--metal'") {{h.active ? 'Có' : 'Ngưng'}}
+            td
+              button.btn.btn-sm.btn-outline-brand(@click="edit(h)") Sửa
+          tr(v-if="!hubs.length")
+            td.kt-font-muted(colspan="6") Chưa có kho trung chuyển — thêm ít nhất 1 kho để tạo yêu cầu XECA
+  .kt-portlet(v-if="form")
+    .kt-portlet__head
+      .kt-portlet__head-label
+        h3.kt-portlet__head-title {{form.id ? 'Sửa' : 'Thêm'}} kho trung chuyển
+    .kt-portlet__body
+      .row
+        .col-md-3.form-group
+          label Đối tác
+          input.form-control(v-model.trim="form.partner", placeholder="vd: Sao Nghệ, Văn Minh")
+        .col-md-3.form-group
+          label Kho (Lilog)
+          el-select(v-model="form.warehouse", filterable, style="width:100%", :disabled="!!form.id", @change="form.receive_location = null")
+            el-option(v-for="w in opts.warehouses", :key="w.id", :value="w.id", :label="w.code + ' · ' + w.name")
+        .col-md-3.form-group
+          label Vị trí nhận hàng (b12)
+          el-select(v-model="form.receive_location", filterable, style="width:100%")
+            el-option(v-for="l in locationsOf(form.warehouse)", :key="l.id", :value="l.id", :label="l.code + (l.name ? ' · ' + l.name : '')")
+        .col-md-2.form-group
+          label Hoạt động
+          div
+            el-switch(v-model="form.active")
+      .alert.alert-secondary
+        | Địa chỉ và toạ độ lấy từ địa chỉ của kho trên Lilog (gửi sang XECA cho geofence b11). Điểm bàn giao tại bến, thông tin tờ khai
+        | khai báo ở web XECA → Kho trung chuyển.
+      button.btn.btn-brand.mr-2(@click="save") Lưu
+      button.btn.btn-secondary(@click="form = null") Huỷ
+block css
+  link(rel='stylesheet', href='/vendors/vue-element/chalk.css')
+block script
+  script(src="/vendors/vue-element/element.min.js")
+  script.
+    var app = new Vue({
+      el: '#vueapp',
+      data: {hubs: [], opts: {warehouses: [], locations: []}, form: null},
+      created: function(){ this.load(); },
+      methods: {
+        call: function(method, args){
+          return this.$http.post('#{url("common-model-execute")}', {model: 'xeca.hub', method: method, args: args})
+            .then(function(res){ if (!res.body.ok) throw new Error(res.body.message); return res.body.result; });
+        },
+        load: function(){
+          var vm = this;
+          vm.call('list', [false]).then(function(r){ vm.hubs = r; }).catch(function(e){ toastr.error(e.message); });
+          vm.call('form_options', []).then(function(r){ vm.opts = r; }).catch(function(e){ toastr.error(e.message); });
+        },
+        locationsOf: function(wh){ return this.opts.locations.filter(function(l){ return l.warehouse === wh; }); },
+        locationName: function(id){
+          var l = this.opts.locations.find(function(x){ return x.id === id; });
+          return l ? l.code + (l.name ? ' · ' + l.name : '') : '—';
+        },
+        edit: function(h){
+          this.form = {id: h.id, partner: h.partner || '', warehouse: h.warehouse || null,
+            receive_location: h.receive_location || null, active: h.active !== false};
+        },
+        save: function(){
+          var vm = this, f = vm.form;
+          if (!f.partner || !f.warehouse || !f.receive_location){ toastr.error('Nhập đối tác, kho và vị trí nhận'); return; }
+          var data = {partner: f.partner, receive_location: f.receive_location, active: f.active};
+          if (f.id) data.id = f.id; else data.warehouse = f.warehouse;
+          vm.call('write', [data]).then(function(){ toastr.success('Đã lưu'); vm.form = null; vm.load(); })
+            .catch(function(e){ toastr.error(e.message); });
+        }
+      }
+    });

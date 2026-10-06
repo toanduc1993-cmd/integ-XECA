@@ -50,12 +50,12 @@ node modules/integ-xeca/scripts/setup-xeca.js --hn <mã kho tổng HN> --ops-rol
 ### Từng bước (làm tay)
 
 1. Thêm `'integ-xeca'` vào `config.modules`, sau `transport`, trước `nofrontend`.
-2. Tạo bảng: chạy `npm run migrate` (migration `1793100000001_integ-xeca`), **hoặc** `node scripts/setup.js db --sync --module integ-xeca`. Cách thứ hai dùng khi DB chưa theo kịp các migration upstream; model tự tạo đủ index trong `sync()`/`init()`, nên chạy migration sau đó cũng không tạo trùng.
-3. **Kho Sao Nghệ:** tạo kho và **1 vị trí nhận** (ví dụ `SN-01`). Ghi id vào setting `integ.xeca.sn_warehouse` và `integ.xeca.sn_location`.
+2. Tạo bảng: chạy `npm run migrate` (migration `1793100000001_integ-xeca`, `1793100000002_integ-xeca-hub`), **hoặc** `node scripts/setup.js db --sync --module integ-xeca`. Cách thứ hai dùng khi DB chưa theo kịp các migration upstream; model tự tạo đủ index trong `sync()`/`init()`, nên chạy migration sau đó cũng không tạo trùng.
+3. **Kho trung chuyển** (ADR XK-0006, mỗi đối tác một hoặc nhiều kho — vd Sao Nghệ, Văn Minh): tạo kho có địa chỉ + toạ độ và **1 vị trí nhận** (ví dụ `SN-01`), rồi thêm dòng ở *Vận chuyển → XECA → Kho trung chuyển* (kho, vị trí nhận, tên đối tác). Không còn setting `sn_warehouse` / `sn_location`; chưa có hub thì không tạo được yêu cầu XECA.
 4. **Đơn vị vận chuyển:** tạo `tp.carrier` với provider **XECA Kho vận** (`xeca`).
 5. **Tài khoản dịch vụ** `svc-xeca` (setting `integ.xeca.service_user`), **không phải admin**:
    - Role gồm `wh_inv_ship`, `wh_inv_receive`, `wh_inv_create`, `wh_view`, `tp_view`.
-   - `wh.warehouse.user`: gán vào Kho tổng HN và Kho Sao Nghệ với role trên.
+   - `wh.warehouse.user`: gán vào Kho tổng HN và các kho trung chuyển với role trên.
    - `wh.storer.user`: gán chủ hàng BTCOM.
 6. **Service Provider** id `xeca-khovan` (setting `integ.xeca.provider`), class `xeca-khovan`:
    - `baseUrl`, `username` / `password` (tài khoản `svc-lilog-btcom` trên XECA, quyền `kv_integration`), `webhookToken`, `timeoutMs`.
