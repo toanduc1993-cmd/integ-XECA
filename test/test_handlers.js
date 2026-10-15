@@ -59,7 +59,7 @@ describe('XECA event — tính toán số lượng', () => {
     });
 });
 
-/** Handler với phụ thuộc giả (không gọi init()). */
+/** Handler với phụ thuộc giả (không gọi init()). Đơn vị trong test: hệ số 1 (số theo dòng = số cơ bản). */
 function makeHandler(type, payload, state){
     const db = fakeDb([
         ['SELECT * FROM wh_inventory WHERE', [{id: 9, source: 100, owner: 1, code: 'PCK9'}]],
@@ -67,37 +67,113 @@ function makeHandler(type, payload, state){
         ['WITH RECURSIVE', p => state.lines.filter(l => l.id === p[0] || l.org === p[0])],
         ['SELECT status FROM tp_order', () => [{status: state.order}]],
         ['SELECT id FROM wh_location', [{id: 55}]],
+        ['SELECT id, code FROM product', p => p[0].map(id => ({id, code: 'SP' + id}))],
         ['SELECT count(*)::int n', [{n: 0}]],
     ]);
     const h = new Handler(db, env(type, payload), {tp_order: 5, inventory: 9, leg: 1});
     h.user = {username: 'svc-xeca'};
     h.shippedLines = [];
     h.transitions = [];
-    h.Inv = {ship: async (id, lines) => { h.shippedLines.push(...lines); lines.forEach(l => { state.lines.find(x => x.id === l.id).status = LINE_STATUS.SHIPPED; }); }};
+    // Giả lập ship() của Lilog: xuất một phần thì dòng gốc giữ phần còn lại, phần xuất thành dòng mới (org = dòng gốc).
+    h.Inv = {ship: async (id, lines) => {
+        for (const l of lines){
+            h.shippedLines.push(l);
+            const cur = state.lines.find(x => x.id === l.id);
+            const base = Number(cur.qty_base ?? cur.quantity);
+            if (cur.status !== LINE_STATUS.PROPOSAL && l._approved < base){
+                cur.qty_base = Math.round((base - l._approved) * 100) / 100;
+                cur.quantity = cur.qty_base;
+                state.lines.push({id: 1000 + state.lines.length, inventory: 9, product: cur.product, status: LINE_STATUS.SHIPPED,
+                    qty_base: l._approved, quantity: l._approved, loc_from: l.loc_from, org: cur.id});
+            } else {
+                cur.status = LINE_STATUS.SHIPPED;
+                cur.loc_from = l.loc_from;
+            }
+        }
+    }};
     h.TpOrder = {_update_status: async (id, pre, target) => { h.transitions.push([pre, target]); state.order = target; }};
-    h.history = async () => {};
+    h.toBase = async (unit, qty) => Number(qty);
+    h.baseUnit = async () => 1;
+    h.stockByProduct = async () => new Map(Object.entries(state.stock || {}).map(([k, v]) => [Number(k), v.map(r => Object.assign({}, r))]));
+    h.history = async (action, info) => { h.historyInfo = info; };
     h.notify = async msg => { h.notified = msg; };
     return h;
 }
 
-describe('XECA event b7 picked_up (chặng 1)', () => {
-    it('should ship actual picked quantities, default the location, move order to PICKED and flag shortages', async () => {
+describe('XECA event b7 picked_up (chặng 1) — FEFO trên cả kho, tách theo vị trí', () => {
+    const lot = (id, location, qty, extra = {}) => Object.assign({id, location, location_name: 'VT' + location, qty_instock: qty}, extra);
+
+    // Hồi quy TRF.2610.0004: dòng 2 chưa có vị trí, hàng không nằm ở vị trí id nhỏ nhất ("Tạm") → trước đây "tồn kho không đủ",
+    // phiếu xuất dở 1/2 dòng. Giờ chọn đúng vị trí đang có hàng.
+    it('should xuất mỗi dòng tại vị trí đang có hàng, không phải vị trí đầu tiên của kho', async () => {
         const state = {order: TP.READY, lines: [
-            {id: 11, inventory: 9, status: LINE_STATUS.NEW, unit: 3, quantity: 40, loc_from: null},
-            {id: 12, inventory: 9, status: LINE_STATUS.SHIPPABLE, unit: 4, quantity: 10, loc_from: 77},
-        ]};
-        const h = makeHandler('transport_request.picked_up', {lines: [{source_line_id: '11', qty: 40}, {source_line_id: '12', qty: 9}]}, state);
+            {id: 11, inventory: 9, product: 501, status: LINE_STATUS.NEW, unit: 3, quantity: 20, qty_base: 20, loc_from: null},
+            {id: 12, inventory: 9, product: 502, status: LINE_STATUS.NEW, unit: 3, quantity: 30, qty_base: 30, loc_from: null},
+        ], stock: {501: [lot(901, 1, 100)], 502: [lot(902, 30, 2277.96)]}};
+        const h = makeHandler('transport_request.picked_up', {lines: [{source_line_id: '11', qty: 20}, {source_line_id: '12', qty: 30}]}, state);
         await h.picked_up();
-        assert.deepEqual(h.shippedLines.map(l => [l.id, l._approved, l.loc_from, l.unit]), [[11, 40, 55, 3], [12, 9, 77, 4]]);
+        assert.deepEqual(h.shippedLines.map(l => [l.id, l._approved, l.loc_from, l.unit]), [[11, 20, 1, 1], [12, 30, 30, 1]]);
         assert.deepEqual(h.transitions, [[TP.READY, TP.PICKED]]);
+        assert.equal(h.notified, undefined);
+    });
+
+    it('should gom nhiều vị trí theo FEFO khi một vị trí không đủ', async () => {
+        const state = {order: TP.READY, lines: [
+            {id: 11, inventory: 9, product: 501, status: LINE_STATUS.NEW, unit: 3, quantity: 30, qty_base: 30, loc_from: null},
+        ], stock: {501: [lot(901, 40, 20), lot(902, 41, 15), lot(903, 40, 50)]}};
+        const h = makeHandler('transport_request.picked_up', {lines: [{source_line_id: '11', qty: 30}]}, state);
+        await h.picked_up();
+        assert.deepEqual(h.shippedLines.map(l => [l.id, l._approved, l.loc_from]), [[11, 20, 40], [11, 10, 41]],
+            'lô 901 (vị trí 40) hết trước, phần còn lại lấy lô kế tiếp theo FEFO ở vị trí 41');
+        assert.equal(state.lines.find(l => l.id === 11).status, LINE_STATUS.SHIPPED, 'lần cuối xuất đúng phần còn lại → dòng gốc Đã xuất');
+    });
+
+    it('should KHÔNG xuất dòng nào khi một dòng thiếu tồn, báo tồn từng vị trí', async () => {
+        const state = {order: TP.READY, lines: [
+            {id: 11, inventory: 9, product: 501, status: LINE_STATUS.NEW, unit: 3, quantity: 20, qty_base: 20},
+            {id: 12, inventory: 9, product: 502, status: LINE_STATUS.NEW, unit: 3, quantity: 30, qty_base: 30},
+        ], stock: {501: [lot(901, 1, 100)], 502: [lot(902, 30, 20), lot(903, 31, 5)]}};
+        const h = makeHandler('transport_request.picked_up', {lines: [{source_line_id: '11', qty: 20}, {source_line_id: '12', qty: 30}]}, state);
+        await assert.rejects(h.picked_up(), e => e.code === 'STOCK_SHORT' && e.http === 409 &&
+            /SP502 \(dòng 12\): cần 30, tồn khả dụng kho nguồn 25 — VT30: 20, VT31: 5/.test(e.details[0]));
+        assert.equal(h.shippedLines.length, 0, 'không xuất dở');
+        assert.deepEqual(h.transitions, []);
+    });
+
+    it('should giữ vị trí người dùng đã chọn nếu đủ hàng', async () => {
+        const state = {order: TP.READY, lines: [
+            {id: 11, inventory: 9, product: 501, status: LINE_STATUS.NEW, unit: 3, quantity: 10, qty_base: 10, loc_from: 41},
+        ], stock: {501: [lot(901, 40, 100), lot(902, 41, 10)]}};
+        const h = makeHandler('transport_request.picked_up', {lines: [{source_line_id: '11', qty: 10}]}, state);
+        await h.picked_up();
+        assert.deepEqual(h.shippedLines.map(l => [l._approved, l.loc_from]), [[10, 41]]);
+    });
+
+    it('should xuất số thực nhận khi nhận thiếu và báo BTCOM', async () => {
+        const state = {order: TP.READY, lines: [
+            {id: 11, inventory: 9, product: 501, status: LINE_STATUS.NEW, unit: 3, quantity: 10, qty_base: 10},
+        ], stock: {501: [lot(901, 40, 100)]}};
+        const h = makeHandler('transport_request.picked_up', {lines: [{source_line_id: '11', qty: 9}]}, state);
+        await h.picked_up();
+        assert.deepEqual(h.shippedLines.map(l => [l._approved, l.loc_from]), [[9, 40]]);
         assert.match(h.notified, /THIẾU 1 dòng/);
+        assert.deepEqual(h.historyInfo.shortages, [{line: 11, planned_base: 10, picked_base: 9}]);
+    });
+
+    it('should xuất nốt phần còn lại khi lần trước xuất dở (gửi lại sau lỗi)', async () => {
+        const state = {order: TP.READY, lines: [
+            {id: 11, inventory: 9, product: 501, status: LINE_STATUS.NEW, unit: 3, quantity: 10, qty_base: 10},
+            {id: 13, inventory: 9, product: 501, status: LINE_STATUS.SHIPPED, unit: 1, quantity: 20, qty_base: 20, org: 11},
+        ], stock: {501: [lot(901, 40, 100)]}};
+        const h = makeHandler('transport_request.picked_up', {lines: [{source_line_id: '11', qty: 30}]}, state);
+        await h.picked_up();
+        assert.deepEqual(h.shippedLines.map(l => [l.id, l._approved]), [[11, 10]]);
     });
 
     it('should not ship again when the event is replayed', async () => {
         const state = {order: TP.PICKED, lines: [
-            {id: 11, inventory: 9, status: LINE_STATUS.SHIPPABLE, unit: 3, quantity: 1, loc_from: 55},
-            {id: 13, inventory: 9, status: LINE_STATUS.SHIPPED, unit: 3, quantity: 39, org: 11},
-        ]};
+            {id: 11, inventory: 9, product: 501, status: LINE_STATUS.SHIPPED, unit: 3, quantity: 39, qty_base: 39},
+        ], stock: {501: [lot(901, 40, 100)]}};
         const h = makeHandler('transport_request.picked_up', {lines: [{source_line_id: '11', qty: 39}]}, state);
         await h.picked_up();
         assert.equal(h.shippedLines.length, 0);
@@ -166,8 +242,11 @@ describe('XECA event — nhật ký inbox và kiểm tra trước khi xuất/nh�
 
     it('should reprocess a failed event on retry and mark it done', async t => {
         stubHandler(t, {visible: true});
-        t.mock.method(Handler.prototype, 'lineOf', async id => ({id, inventory: 9, status: LINE_STATUS.SHIPPED, quantity: 3}));
-        t.mock.method(Handler.prototype, 'descendants', async () => []);
+        // Lần trước đã xuất đủ (dòng Đã xuất) — lần này chỉ cần đánh dấu xong, không xuất lại.
+        const line = {id: 11, inventory: 9, status: LINE_STATUS.SHIPPED, unit: 3, quantity: 3, qty_base: 3};
+        t.mock.method(Handler.prototype, 'lineOf', async () => line);
+        t.mock.method(Handler.prototype, 'descendants', async () => [line]);
+        t.mock.method(Handler.prototype, 'toBase', async (unit, qty) => Number(qty));
         const db = fakeDb([
             ['SELECT status FROM xeca_event_inbox', [{status: 'failed'}]],
             ['SELECT * FROM xeca_link', link],
@@ -177,5 +256,34 @@ describe('XECA event — nhật ký inbox và kiểm tra trước khi xuất/nh�
         assert.deepEqual(await handleEvent(db, picked()), {status: 'done'});
         assert.ok(db.calls.some(c => /SET status = 'done'/.test(c.sql)));
         assert.ok(!db.calls.some(c => /SET status = 'failed'/.test(c.sql)));
+    });
+});
+
+// Sự cố TRF.2610.0004: b7 xuất 1/2 dòng rồi lỗi; các sự kiện sau b7 không được xử lý khi phiếu chưa xuất xong.
+describe('XECA event — chặn sự kiện sau b7 khi chưa xuất kho xong (chặng 1)', () => {
+    for (const type of ['transport_request.handed_over', 'transport_request.handover_refused', 'transport_request.stocked_in']){
+        it(`should reject ${type} với NOT_SHIPPED (409) khi vận đơn chưa tới PICKED`, async () => {
+            const h = makeHandler(type, {step: 9, seq: undefined}, {lines: [], order: TP.READY});
+            await assert.rejects(h.requireShipped(), e => e instanceof EventError && e.code === 'NOT_SHIPPED' && e.http === 409);
+        });
+    }
+
+    it('should cho qua khi b7 đã xuất xong (vận đơn PICKED trở đi)', async () => {
+        for (const order of [TP.PICKED, TP.DELIVERED, TP.COMPLETED]){
+            await makeHandler('transport_request.stocked_in', {step: 12}, {lines: [], order}).requireShipped();
+        }
+    });
+
+    it('should chặn khi vận đơn đã huỷ', async () => {
+        const h = makeHandler('transport_request.stocked_in', {step: 12}, {lines: [], order: TP.CANCELLED});
+        await assert.rejects(h.requireShipped(), e => e.code === 'NOT_SHIPPED');
+    });
+
+    it('should NOT chặn b3, b7 và sự kiện chặng 2', async () => {
+        await makeHandler('transport_request.accepted', {step: 3}, {lines: [], order: TP.READY}).requireShipped();
+        await makeHandler('transport_request.picked_up', {step: 7}, {lines: [], order: TP.READY}).requireShipped();
+        const h2 = makeHandler('transport_request.stocked_in', {leg: 2, step: 12}, {lines: [], order: TP.READY});
+        h2.link = {tp_order: 5, inventory: 9, leg: 2};
+        await h2.requireShipped();
     });
 });
