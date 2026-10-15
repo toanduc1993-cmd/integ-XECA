@@ -41,7 +41,7 @@ block main
           label Người nhận
           input.form-control(v-model.trim="form.receiver_name")
         .col-md-3.form-group
-          label SĐT người nhận
+          label SĐT người nhận{{receiverPlace ? ' (' + receiverPlace + ')' : ''}}
           input.form-control(v-model.trim="form.receiver_phone")
         .col-md-6.form-group
           label Ghi chú
@@ -123,6 +123,16 @@ block script
         form: {leg: 1, owner: null, source: null, hub: null, customer: null, planned_date: new Date().toISOString().slice(0, 10),
           receiver_name: '', receiver_phone: '', notes: ''},
         lines: [], errors: [], result: null, busy: false, clientRef: uuid(), seq: 0
+      },
+      computed: {
+        // Nơi người nhận đứng: chặng 1 = kho trung chuyển đến, chặng 2 = điểm VNPOST nhận.
+        receiverPlace: function(){
+          var vm = this;
+          var p = vm.form.leg === 1
+            ? vm.opts.hubs.find(function(h){ return h.id === vm.form.hub; })
+            : vm.opts.customers.find(function(c){ return c.id === vm.form.customer; });
+          return p ? p.name : '';
+        }
       },
       created: function(){ this.loadOptions(); },
       methods: {
