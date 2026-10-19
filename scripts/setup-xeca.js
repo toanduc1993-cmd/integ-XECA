@@ -5,9 +5,11 @@
  *   1. Kiểm tra: 'integ-xeca' có trong config.modules; migration 1793100000001_integ-xeca đã chạy.
  *   2. Kho trung chuyển + 1 vị trí nhận.
  *   3. Đơn vị vận chuyển provider 'xeca'.
- *   4. Tài khoản dịch vụ svc-xeca (KHÔNG admin) + role + gán Kho tổng HN & Kho trung chuyển + chủ hàng.
+ *   4. Tài khoản dịch vụ svc-xeca (KHÔNG admin) + role + chủ hàng; gán role tại mọi kho nguồn (--hn), kho trung chuyển
+ *      và mọi kho đang có trong xeca_hub — ship/receive kiểm quyền theo từng kho (SPEC-lilog-btcom-tich-hop §8.1).
+ *      Thêm hub trên màn Kho trung chuyển xong thì chạy lại script để gán kho mới.
  *   5. Bổ sung quyền XECA cho role vận hành BTCOM (tuỳ chọn --ops-role).
- *   6. Setting integ.xeca.* (kho trung chuyển, vị trí nhận, tài khoản dịch vụ, id provider).
+ *   6. Setting integ.xeca.* (tài khoản dịch vụ, id provider) + Hub XECA (xeca_hub) của kho trung chuyển.
  * KHÔNG tạo Service Provider 'xeca-khovan' (cần baseUrl/tài khoản/token XECA, lưu mã hoá) — làm trên UI
  * System → Settings → Service Providers, script chỉ kiểm tra và nhắc.
  *
@@ -21,18 +23,21 @@
  * CHẠY:
  *   node modules/integ-xeca/scripts/setup-xeca.js --hn HN                         # xem trước
  *   node modules/integ-xeca/scripts/setup-xeca.js --hn HN --ops-role "Vận hành BTCOM" --apply
+ *   node modules/integ-xeca/scripts/setup-xeca.js --hn HN --sn-code XECA_VM --sn-location XECA_VM-01 --partner "Văn Minh" --apply
  *
  * THAM SỐ:
- *   --hn <mã kho>            Mã kho tổng Hà Nội (bắt buộc)
+ *   --hn <mã kho>            Mã kho nguồn, vd kho tổng Hà Nội (bắt buộc, lặp lại được)
  *   --sn-code <mã>           Mã Kho trung chuyển (mặc định XECA_SN)
  *   --sn-name <tên>          Tên Kho trung chuyển (mặc định "Xeca - Kho trung chuyển")
  *   --sn-location <mã>       Mã vị trí nhận tại Kho trung chuyển (mặc định XECA_SN-01)
+ *   --partner <tên>          Đối tác của hub tạo mới (mặc định "Sao Nghệ"); hub đã có thì sửa trên màn Kho trung chuyển
  *   --storer <mã>            Mã chủ hàng (mặc định BTCOM)
  *   --carrier-name <tên>     Tên đơn vị vận chuyển (mặc định "XECA Kho vận")
  *   --svc-user <username>    Tài khoản dịch vụ (mặc định svc-xeca)
  *   --svc-role <tên>         Tên role của tài khoản dịch vụ (mặc định "XECA - tài khoản dịch vụ")
  *   --ops-role <tên>         Role vận hành BTCOM được thêm quyền XECA (lặp lại được)
- *   --provider-id <id>       Id bản ghi Service Provider (mặc định xeca-khovan)
+ *   --provider-id <id>       Id bản ghi Service Provider. Bỏ trống: giữ setting integ.xeca.provider nếu provider đó có thật
+ *                            (vd lab dùng 'xecakv'), không thì 'xeca-khovan'
  *   --reset-password         Xoay mật khẩu ngẫu nhiên mới cho tài khoản dịch vụ
  *   --apply                  Ghi thật
  */
@@ -42,6 +47,9 @@ const SVC_GRANTS = ['wh_inv_ship', 'wh_inv_receive', 'wh_inv_create', 'wh_view',
 const OPS_GRANTS = ['integ_xeca_view', 'integ_xeca_create', 'integ_xeca_manage', 'integ_xeca_lot_approve', 'wh_inv_close_shortage'];
 const MIGRATION = '1793100000001_integ-xeca';
 const MODULE = 'integ-xeca';
+const DEFAULT_PROVIDER = 'xeca-khovan';
+// Role trên XECA cho tài khoản Lilog gọi ingest (ADR XK-0009) — chỉ để nhắc trong việc tiếp theo.
+const XECA_INGEST_ROLE = 'XECA - Lilog BTCOM';
 
 /** Gộp danh sách quyền CSV, giữ thứ tự cũ, không trùng. */
 function mergeGrants(current, add){
@@ -54,21 +62,24 @@ function mergeGrants(current, add){
 
 function parseArgs(argv){
     const a = yargs(argv)
-        .option('hn', {type: 'string'})
+        .option('hn', {type: 'array', default: []})
         .option('sn-code', {type: 'string', default: 'XECA_SN'})
         .option('sn-name', {type: 'string', default: 'Xeca - Kho trung chuyển'})
         .option('sn-location', {type: 'string', default: 'XECA_SN-01'})
+        .option('partner', {type: 'string', default: 'Sao Nghệ'})
         .option('storer', {type: 'string', default: 'BTCOM'})
         .option('carrier-name', {type: 'string', default: 'XECA Kho vận'})
         .option('svc-user', {type: 'string', default: 'svc-xeca'})
         .option('svc-role', {type: 'string', default: 'XECA - tài khoản dịch vụ'})
         .option('ops-role', {type: 'array', default: []})
-        .option('provider-id', {type: 'string', default: 'xeca-khovan'})
+        .option('provider-id', {type: 'string'})
         .option('reset-password', {type: 'boolean', default: false})
         .option('apply', {type: 'boolean', default: false})
         .argv;
     return {
-        hn: a.hn, snCode: a['sn-code'], snName: a['sn-name'], snLocation: a['sn-location'], storer: a.storer,
+        hn: [...new Set((a.hn || []).map(String).map(s => s.trim()).filter(Boolean))],
+        snCode: a['sn-code'], snName: a['sn-name'], snLocation: a['sn-location'],
+        partner: String(a.partner || '').trim() || 'Sao Nghệ', storer: a.storer,
         carrierName: a['carrier-name'], svcUser: a['svc-user'], svcRole: a['svc-role'],
         opsRoles: (a['ops-role'] || []).map(String), providerId: a['provider-id'],
         resetPassword: a['reset-password'], apply: a.apply,
@@ -91,7 +102,7 @@ async function run(client, opts, env){
     const write = async (sql, p) => (opts.apply ? q(sql, p) : []);
 
     // 1. Kiểm tra môi trường
-    if (!opts.hn) errors.push('Thiếu --hn <mã kho tổng Hà Nội>');
+    if (!opts.hn.length) errors.push('Thiếu --hn <mã kho nguồn> (vd kho tổng Hà Nội)');
     if (!(env.modules || []).includes(MODULE)){
         warnings.push(`config.modules chưa có '${MODULE}' — thêm sau 'transport', trước 'nofrontend', rồi restart app`);
     }
@@ -101,6 +112,7 @@ async function run(client, opts, env){
     const migDone = mig[0].t ? (await q('SELECT 1 FROM pgmigrations WHERE name = $1', [MIGRATION])).length > 0 : false;
     const tablesOk = (await q("SELECT to_regclass('xeca_link') AS t"))[0].t !== null;
     const uniqOk = (await q("SELECT to_regclass('xeca_lot_proposal_event_line_uniq') AS t"))[0].t !== null;
+    const hubTable = (await q("SELECT to_regclass('xeca_hub') IS NOT NULL AS ok"))[0].ok;
     if (!tablesOk || (!migDone && !uniqOk)){
         errors.push(`Chưa có bảng/index xeca_* — chạy 'npm run migrate' (migration ${MIGRATION}) ` +
             `hoặc 'node scripts/setup.js db --sync --module integ-xeca'`);
@@ -108,10 +120,14 @@ async function run(client, opts, env){
 
     const storer = (await q('SELECT id, name FROM wh_storer WHERE code = $1', [opts.storer]))[0];
     if (!storer) errors.push(`Không có chủ hàng mã ${opts.storer}`);
-    const hn = opts.hn ? (await q('SELECT id, name, type FROM wh_warehouse WHERE code = $1', [opts.hn]))[0] : null;
-    if (opts.hn && !hn) errors.push(`Không có kho mã ${opts.hn}`);
+    const sources = [];
+    for (const code of opts.hn){
+        const w = (await q('SELECT id, code, name, type FROM wh_warehouse WHERE code = $1', [code]))[0];
+        if (w) sources.push(w);
+        else errors.push(`Không có kho mã ${code}`);
+    }
     if (errors.length) return {plan, errors, warnings, next};
-    step('Kho tổng HN', 'exists', `#${hn.id} ${hn.name}`);
+    for (const w of sources) step('Kho nguồn', 'exists', `${w.code} — #${w.id} ${w.name}`);
     step('Chủ hàng', 'exists', `#${storer.id} ${storer.name}`);
 
     // 2. Kho trung chuyển + vị trí nhận
@@ -190,7 +206,15 @@ async function run(client, opts, env){
         const has = (await q('SELECT 1 FROM account_role WHERE user_id = $1 AND role_id = $2', [user.id, role.id])).length;
         if (!has) await write('INSERT INTO account_role (user_id, role_id) VALUES ($1, $2)', [user.id, role.id]);
         step('Gán role cho tài khoản dịch vụ', has ? 'exists' : 'create', '');
-        for (const wh of [hn, sn]){
+        // ship/receive kiểm quyền theo từng kho: gán cả kho của các hub đã có (hub thêm trên màn Kho trung chuyển).
+        const hubWarehouses = hubTable
+            ? await q('SELECT w.id, w.code, w.name FROM xeca_hub h JOIN wh_warehouse w ON w.id = h.warehouse ORDER BY w.code')
+            : [];
+        const targets = [];
+        for (const wh of [...sources, sn, ...hubWarehouses]){
+            if (!targets.some(t => t.id === wh.id)) targets.push(wh);
+        }
+        for (const wh of targets){
             if (typeof wh.id !== 'number') { step(`Gán kho ${wh.name}`, 'create', 'sau khi tạo kho'); continue; }
             const m = (await q('SELECT 1 FROM wh_warehouse_user WHERE warehouse = $1 AND party = $2 AND role = $3',
                 [wh.id, user.party_id, role.id])).length;
@@ -218,10 +242,17 @@ async function run(client, opts, env){
     }
     if (!opts.opsRoles.length) next.push(`Thêm quyền ${OPS_GRANTS.join(', ')} cho role vận hành BTCOM (hoặc chạy lại với --ops-role "<tên role>")`);
 
-    // 6. Setting
+    // 6. Setting. Không truyền --provider-id thì giữ provider đang cấu hình (nếu có thật) — ghi đè bằng mặc định
+    // làm hỏng cả đẩy yêu cầu lẫn webhook (lab dùng id 'xecakv').
+    let providerId = opts.providerId;
+    if (!providerId){
+        const cur = (await q("SELECT _value FROM res_setting WHERE id = 'integ.xeca.provider'"))[0];
+        const curOk = cur && cur._value && (await q('SELECT 1 FROM sys_service_provider WHERE id = $1', [cur._value])).length > 0;
+        providerId = curOk ? cur._value : DEFAULT_PROVIDER;
+    }
     const settings = [
         ['integ.xeca.service_user', 'XECA - Tài khoản dịch vụ', 'string', opts.svcUser],
-        ['integ.xeca.provider', 'XECA - Service Provider', 'string', opts.providerId],
+        ['integ.xeca.provider', 'XECA - Service Provider', 'string', providerId],
     ];
     for (const [id, name, datatype, value] of settings){
         const cur = (await q('SELECT _value FROM res_setting WHERE id = $1', [id]))[0];
@@ -236,34 +267,44 @@ async function run(client, opts, env){
         step(`Setting ${id}`, cur ? 'update' : 'create', `${cur ? cur._value + ' → ' : ''}${value}`);
     }
 
-    // 6b. Kho trung chuyển (ADR XK-0006) — kho trung chuyển của script là 1 hub của đối tác Sao Nghệ.
-    if ((await q("SELECT to_regclass('xeca_hub') IS NOT NULL AS ok"))[0].ok){
-        const hub = (await q('SELECT id, receive_location FROM xeca_hub WHERE warehouse = $1', [sn.id]))[0];
+    // 6b. Hub XECA (ADR XK-0006) — kho trung chuyển của lần chạy là 1 hub của đối tác --partner.
+    if (hubTable && typeof sn.id !== 'number'){
+        // Dry-run, kho trung chuyển chưa có: id là chữ '(mới)', không đem đi query cột INTEGER.
+        step('Hub XECA', 'create', `${opts.snCode} · vị trí ${opts.snLocation} · ${opts.partner} (sau khi tạo kho)`);
+    } else if (hubTable){
+        const hub = (await q('SELECT id, receive_location, partner FROM xeca_hub WHERE warehouse = $1', [sn.id]))[0];
         if (!hub){
             await write(`INSERT INTO xeca_hub (id, warehouse, receive_location, partner, active, created_at, updated_at)
-                VALUES (gen_random_uuid(), $1, $2, 'Sao Nghệ', true, NOW(), NOW())`, [sn.id, loc.id]);
-            step('Kho trung chuyển', 'create', `${opts.snCode} · vị trí ${loc.id} · Sao Nghệ`);
-        } else if (hub.receive_location !== loc.id){
-            await write('UPDATE xeca_hub SET receive_location = $2, updated_at = NOW() WHERE id = $1', [hub.id, loc.id]);
-            step('Kho trung chuyển', 'update', `vị trí nhận → ${loc.id}`);
+                VALUES (gen_random_uuid(), $1, $2, $3, true, NOW(), NOW())`, [sn.id, loc.id, opts.partner]);
+            step('Hub XECA', 'create', `${opts.snCode} · vị trí ${loc.id} · ${opts.partner}`);
         } else {
-            step('Kho trung chuyển', 'exists', opts.snCode);
+            if (hub.partner !== opts.partner){
+                warnings.push(`Hub ${opts.snCode} thuộc đối tác "${hub.partner}", khác --partner "${opts.partner}" — ` +
+                    'script không đổi; sửa trên màn Vận chuyển → XECA → Kho trung chuyển nếu cần');
+            }
+            // Vị trí nhận b12 của hub đã có do màn Kho trung chuyển quản lý — không ghi đè bằng --sn-location.
+            if (hub.receive_location !== loc.id){
+                warnings.push(`Hub ${opts.snCode} đang nhận hàng (b12) ở vị trí #${hub.receive_location}, khác --sn-location ` +
+                    `${opts.snLocation} (#${loc.id}) — script không đổi; sửa trên màn Vận chuyển → XECA → Kho trung chuyển nếu cần`);
+            }
+            step('Hub XECA', 'exists', `${opts.snCode} · ${hub.partner} · vị trí nhận #${hub.receive_location}`);
         }
     } else {
         next.push('Tạo bảng xeca_hub (setup.js db --sync -m xeca.hub hoặc migration) rồi chạy lại để khai báo kho trung chuyển');
     }
 
     // 7. Service Provider (chỉ kiểm tra)
-    const sp = (await q('SELECT provider_class FROM sys_service_provider WHERE id = $1', [opts.providerId]))[0];
+    const sp = (await q('SELECT provider_class FROM sys_service_provider WHERE id = $1', [providerId]))[0];
     if (!sp){
-        next.push(`Tạo Service Provider id "${opts.providerId}", class "xeca-khovan" (System → Settings → Service Providers): ` +
+        next.push(`Tạo Service Provider id "${providerId}", class "xeca-khovan" (System → Settings → Service Providers): ` +
             'baseUrl, username/password tài khoản svc-lilog-btcom trên XECA, webhookToken, timeoutMs — rồi bấm Test');
     } else if (sp.provider_class !== 'xeca-khovan'){
-        errors.push(`Service Provider "${opts.providerId}" có class "${sp.provider_class}", cần "xeca-khovan"`);
+        errors.push(`Service Provider "${providerId}" có class "${sp.provider_class}", cần "xeca-khovan"`);
     } else {
-        step('Service Provider', 'exists', `${opts.providerId} — bấm Test trên UI để kiểm tra kết nối`);
+        step('Service Provider', 'exists', `${providerId} — bấm Test trên UI để kiểm tra kết nối`);
     }
-    next.push('Phía XECA: provider "xeca-lilog-btcom" mode=http, url=<Lilog>/integ/xeca/' + opts.providerId + '/events, token = webhookToken');
+    next.push(`Phía XECA: tài khoản cho Lilog (svc-lilog-btcom) chỉ gán role "${XECA_INGEST_ROLE}" (kv_view, kv_b01_ingest — ADR XK-0009)`);
+    next.push('Phía XECA: provider "xeca-lilog-btcom" mode=http, url=<Lilog>/integ/xeca/' + providerId + '/events, token = webhookToken');
     return {plan, errors, warnings, next};
 }
 

@@ -30,20 +30,25 @@ Tài liệu gốc (repo `xeca-khovan`):
 ### Cách nhanh — script
 
 Sau bước 1–2 bên dưới (bật module, chạy migration), script `scripts/setup-xeca.js` làm luôn các bước 3–5 và phần setting:
-- tạo Kho SN và vị trí nhận;
+- tạo kho trung chuyển, vị trí nhận và hub XECA (`xeca_hub`, đối tác `--partner`);
 - tạo đơn vị vận chuyển XECA;
-- tạo `svc-xeca` (không admin), role, gán kho HN + SN và chủ hàng;
+- tạo `svc-xeca` (không admin), role, gán chủ hàng; gán role tại **mọi kho nguồn `--hn`, kho trung chuyển và mọi kho đã có trong `xeca_hub`** (ship/receive kiểm quyền theo từng kho);
 - thêm quyền XECA cho role vận hành;
 - ghi các setting `integ.xeca.*`.
+
+Thêm hub mới trên màn *Kho trung chuyển* (hoặc thêm kho nguồn) thì **chạy lại script** để gán `svc-xeca` vào kho đó.
 
 Script mặc định **chạy thử**; phải có `--apply` mới ghi. Toàn bộ nằm trong 1 transaction. Chạy lại nhiều lần không sinh dữ liệu trùng.
 
 ```bash
 node modules/integ-xeca/scripts/setup-xeca.js --hn <mã kho tổng HN> --ops-role "<role vận hành BTCOM>"          # xem trước
 node modules/integ-xeca/scripts/setup-xeca.js --hn <mã kho tổng HN> --ops-role "<role vận hành BTCOM>" --apply
+# thêm hub của đối tác khác; --hn lặp lại được cho nhiều kho nguồn
+node modules/integ-xeca/scripts/setup-xeca.js --hn HN --hn HCM --sn-code XECA_VM --sn-location XECA_VM-01 --partner "Văn Minh" --apply
 ```
 
-- **Tham số khác:** `--sn-code` (mặc định `XECA_SN`), `--sn-name` (mặc định `Xeca - Kho Sao Nghệ`), `--sn-location` (mặc định `XECA_SN-01`; mã vị trí là duy nhất toàn hệ thống), `--storer` (mặc định `BTCOM`), `--svc-user`, `--svc-role`, `--provider-id`, `--reset-password`.
+- **Tham số khác:** `--sn-code` (mặc định `XECA_SN`), `--sn-name` (mặc định `Xeca - Kho trung chuyển`), `--sn-location` (mặc định `XECA_SN-01`; mã vị trí là duy nhất toàn hệ thống), `--partner` (mặc định `Sao Nghệ`; chỉ dùng khi tạo hub mới — hub đã có mà khác đối tác thì script cảnh báo, không sửa), `--storer` (mặc định `BTCOM`), `--svc-user`, `--svc-role`, `--provider-id` (bỏ trống thì giữ provider đang ghi trong setting nếu có thật, không thì `xeca-khovan`), `--reset-password`.
+- **Không ghi đè cấu hình đang chạy:** hub đã có thì script không đổi đối tác và vị trí nhận b12, chỉ cảnh báo — sửa trên màn *Kho trung chuyển*.
 - **Mật khẩu:** tài khoản dịch vụ không dùng để đăng nhập (handler nạp theo username). Script sinh mật khẩu ngẫu nhiên 32 byte, chỉ lưu bản băm, không in ra. Muốn xoay mật khẩu thì chạy với `--reset-password`.
 - **Không tạo Service Provider** vì cần thông tin bí mật và phải được mã hoá. Script chỉ kiểm tra và nhắc làm bước 6 trên UI.
 
@@ -55,10 +60,10 @@ node modules/integ-xeca/scripts/setup-xeca.js --hn <mã kho tổng HN> --ops-rol
 4. **Đơn vị vận chuyển:** tạo `tp.carrier` với provider **XECA Kho vận** (`xeca`).
 5. **Tài khoản dịch vụ** `svc-xeca` (setting `integ.xeca.service_user`), **không phải admin**:
    - Role gồm `wh_inv_ship`, `wh_inv_receive`, `wh_inv_create`, `wh_view`, `tp_view`.
-   - `wh.warehouse.user`: gán vào Kho tổng HN và các kho trung chuyển với role trên.
+   - `wh.warehouse.user`: gán vào **mọi** kho nguồn và **mọi** kho trung chuyển (hub) với role trên. Thiếu kho nào thì sự kiện xuất/nhập ở kho đó bị từ chối.
    - `wh.storer.user`: gán chủ hàng BTCOM.
 6. **Service Provider** id `xeca-khovan` (setting `integ.xeca.provider`), class `xeca-khovan`:
-   - `baseUrl`, `username` / `password` (tài khoản `svc-lilog-btcom` trên XECA, quyền `kv_integration`), `webhookToken`, `timeoutMs`.
+   - `baseUrl`, `username` / `password` (tài khoản `svc-lilog-btcom` trên XECA, chỉ gán role **XECA - Lilog BTCOM** = `kv_view` + `kv_b01_ingest`, ADR XK-0009), `webhookToken`, `timeoutMs`.
    - Bấm **Test** để kiểm tra kết nối.
 7. **Phía XECA:** Service Provider `xeca-lilog-btcom`, `mode = http`, `url = {Lilog}/integ/xeca/xeca-khovan/events`, `token` = `webhookToken` ở bước 6.
 
@@ -69,7 +74,7 @@ Chưa có carrier `xeca` hoặc provider thì không có luồng nào chạy. Li
 - **Thời điểm đẩy:** tự động khi vận đơn chuyển READY. Có nút "Gửi lại" khi lỗi.
 - **Đơn vị:** số lượng theo **đơn vị của dòng phiếu**.
 - **Chặng 1, bước 7 (tài xế XECA nhận hàng):**
-  - Xuất theo **số thực nhận**. Lilog chọn lô FIFO và tự tách dòng theo lô. Phần thiếu vẫn ở kho HN.
+  - Xuất theo **số thực nhận**, FEFO trên cả kho nguồn, tách dòng theo vị trí (SPEC-lilog-btcom-tich-hop §4.1). Không đủ tồn thì từ chối cả phiếu (`STOCK_SHORT`); chưa xuất xong thì chặn các sự kiện sau (`NOT_SHIPPED`).
   - Bước 12 nhập vào vị trí Kho SN, **giữ `batch_id` gốc**. Phần thiếu dùng "Chốt chênh lệch".
 - **Chặng 2:**
   - Dòng phải **đang giữ lô** (`hold`) trước khi chuyển READY.
