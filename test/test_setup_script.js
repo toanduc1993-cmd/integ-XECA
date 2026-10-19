@@ -131,6 +131,34 @@ describe('setup-xeca script', () => {
         assert.equal(writes.filter(w => /xeca_hub/.test(w.sql)).length, 0);
     });
 
+    it('should fill created_at/updated_at in every INSERT (old DBs have NOT NULL without DEFAULT)', async () => {
+        const writes = [];
+        const client = {query: async (sql) => {
+            if (/^\s*INSERT/i.test(sql)){
+                writes.push(sql);
+                return {rows: [{id: 900 + writes.length, party_id: 950, name: 'x'}]};
+            }
+            if (/to_regclass\('pgmigrations'\)/.test(sql)) return {rows: [{t: 'pgmigrations'}]};
+            if (/FROM pgmigrations/.test(sql)) return {rows: [{}]};
+            if (/to_regclass/.test(sql)) return {rows: [{t: 'x', ok: true}]};
+            if (/FROM wh_storer WHERE/.test(sql)) return {rows: [{id: 1, name: 'BTCOM'}]};
+            if (/FROM wh_warehouse WHERE code = \$1/.test(sql) && !/XECA/.test(sql)) return {rows: []};
+            return {rows: []};
+        }};
+        // Kho nguồn có, mọi thứ khác chưa có -> script phải INSERT đủ loại bản ghi.
+        const orig = client.query;
+        client.query = async (sql, params) => (/FROM wh_warehouse WHERE code/.test(sql) && params[0] === 'HN'
+            ? {rows: [{id: 10, code: 'HN', name: 'HN', type: 'warehouse'}]} : orig(sql, params));
+        const r = await run(client, parseArgs(['--hn', 'HN', '--apply']), {modules: ['integ-xeca'], newPassword: () => 'x', hash: async () => 'h'});
+        assert.deepEqual(r.errors, []);
+        const tables = writes.map(sql => sql.match(/INSERT INTO (\w+)/)[1]);
+        for (const t of ['wh_warehouse', 'wh_location', 'tp_carrier', 'role', 'res_party', 'account', 'account_role',
+            'wh_warehouse_user', 'wh_storer_user', 'res_setting', 'xeca_hub']){
+            assert.ok(tables.includes(t), `thiếu INSERT ${t}`);
+        }
+        for (const sql of writes) assert.match(sql, /created_at, updated_at\)/, sql.split('\n')[0]);
+    });
+
     it('should name the XECA role for the Lilog ingest account in next steps', async () => {
         const {client} = fakeDb();
         const r = await run(client, parseArgs(['--hn', 'HN']), {modules: ['integ-xeca']});
