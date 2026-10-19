@@ -19,6 +19,7 @@
  *    (32 byte), chỉ lưu bản băm, KHÔNG in ra — không ai biết nên không đăng nhập được bằng tài khoản này.
  *    Sinh khi TẠO MỚI, hoặc khi có --reset-password (xoay mật khẩu).
  *  - Không đụng dữ liệu nghiệp vụ (phiếu kho, vận đơn, tồn).
+ *  - Mọi INSERT tự điền created_at/updated_at: DB cũ có cột NOT NULL mà không có DEFAULT now().
  *
  * CHẠY:
  *   node modules/integ-xeca/scripts/setup-xeca.js --hn HN                         # xem trước
@@ -136,7 +137,7 @@ async function run(client, opts, env){
         if (sn.type !== 'warehouse') errors.push(`Kho ${opts.snCode} có type '${sn.type}', cần 'warehouse'`);
         step('Kho trung chuyển', 'exists', `#${sn.id} ${sn.name}`);
     } else {
-        const r = await write(`INSERT INTO wh_warehouse (name, code, type, active) VALUES ($1, $2, 'warehouse', true) RETURNING id, name`,
+        const r = await write(`INSERT INTO wh_warehouse (name, code, type, active, created_at, updated_at) VALUES ($1, $2, 'warehouse', true, NOW(), NOW()) RETURNING id, name`,
             [opts.snName, opts.snCode]);
         sn = r[0] || {id: '(mới)', name: opts.snName};
         step('Kho trung chuyển', 'create', `${opts.snCode} — ${opts.snName}`);
@@ -150,7 +151,7 @@ async function run(client, opts, env){
     if (loc){
         step('Vị trí nhận Kho trung chuyển', 'exists', `#${loc.id} ${loc.name}`);
     } else {
-        const r = await write('INSERT INTO wh_location (name, code, warehouse) VALUES ($1, $1, $2) RETURNING id, name', [opts.snLocation, sn.id]);
+        const r = await write('INSERT INTO wh_location (name, code, warehouse, created_at, updated_at) VALUES ($1, $1, $2, NOW(), NOW()) RETURNING id, name', [opts.snLocation, sn.id]);
         loc = r[0] || {id: '(mới)'};
         step('Vị trí nhận Kho trung chuyển', 'create', opts.snLocation);
     }
@@ -160,7 +161,7 @@ async function run(client, opts, env){
     if (carrier){
         step('Đơn vị vận chuyển XECA', 'exists', `#${carrier.id} ${carrier.name}`);
     } else {
-        await write("INSERT INTO tp_carrier (name, provider, config, status) VALUES ($1, 'xeca', '{}', 1)", [opts.carrierName]);
+        await write("INSERT INTO tp_carrier (name, provider, config, status, created_at, updated_at) VALUES ($1, 'xeca', '{}', 1, NOW(), NOW())", [opts.carrierName]);
         step('Đơn vị vận chuyển XECA', 'create', opts.carrierName);
     }
 
@@ -175,7 +176,7 @@ async function run(client, opts, env){
             step('Role tài khoản dịch vụ', 'exists', `#${role.id}`);
         }
     } else {
-        const r = await write('INSERT INTO role (name, granted) VALUES ($1, $2) RETURNING id', [opts.svcRole, SVC_GRANTS.join(',')]);
+        const r = await write('INSERT INTO role (name, granted, created_at, updated_at) VALUES ($1, $2, NOW(), NOW()) RETURNING id', [opts.svcRole, SVC_GRANTS.join(',')]);
         role = r[0] || {id: null};
         step('Role tài khoản dịch vụ', 'create', `${opts.svcRole}: ${SVC_GRANTS.join(',')}`);
     }
@@ -194,9 +195,9 @@ async function run(client, opts, env){
         }
     } else {
         if (opts.apply){
-            const party = (await q('INSERT INTO res_party (name) VALUES ($1) RETURNING id', [`XECA service (${opts.svcUser})`]))[0];
-            user = (await q(`INSERT INTO account (name, username, password, active, admin, is_external, party_id)
-                VALUES ($1, $2, $3, true, false, false, $4) RETURNING id, party_id`,
+            const party = (await q('INSERT INTO res_party (name, created_at, updated_at) VALUES ($1, NOW(), NOW()) RETURNING id', [`XECA service (${opts.svcUser})`]))[0];
+            user = (await q(`INSERT INTO account (name, username, password, active, admin, is_external, party_id, created_at, updated_at)
+                VALUES ($1, $2, $3, true, false, false, $4, NOW(), NOW()) RETURNING id, party_id`,
             ['XECA service', opts.svcUser, await env.hash(env.newPassword()), party.id]))[0];
         }
         step('Tài khoản dịch vụ', 'create', `${opts.svcUser} (không admin, mật khẩu ngẫu nhiên — không dùng để đăng nhập)`);
@@ -204,7 +205,7 @@ async function run(client, opts, env){
 
     if (user && role && role.id){
         const has = (await q('SELECT 1 FROM account_role WHERE user_id = $1 AND role_id = $2', [user.id, role.id])).length;
-        if (!has) await write('INSERT INTO account_role (user_id, role_id) VALUES ($1, $2)', [user.id, role.id]);
+        if (!has) await write('INSERT INTO account_role (user_id, role_id, created_at, updated_at) VALUES ($1, $2, NOW(), NOW())', [user.id, role.id]);
         step('Gán role cho tài khoản dịch vụ', has ? 'exists' : 'create', '');
         // ship/receive kiểm quyền theo từng kho: gán cả kho của các hub đã có (hub thêm trên màn Kho trung chuyển).
         const hubWarehouses = hubTable
@@ -218,11 +219,11 @@ async function run(client, opts, env){
             if (typeof wh.id !== 'number') { step(`Gán kho ${wh.name}`, 'create', 'sau khi tạo kho'); continue; }
             const m = (await q('SELECT 1 FROM wh_warehouse_user WHERE warehouse = $1 AND party = $2 AND role = $3',
                 [wh.id, user.party_id, role.id])).length;
-            if (!m) await write('INSERT INTO wh_warehouse_user (warehouse, party, role) VALUES ($1, $2, $3)', [wh.id, user.party_id, role.id]);
+            if (!m) await write('INSERT INTO wh_warehouse_user (warehouse, party, role, created_at, updated_at) VALUES ($1, $2, $3, NOW(), NOW())', [wh.id, user.party_id, role.id]);
             step(`Gán kho ${wh.name}`, m ? 'exists' : 'create', '');
         }
         const s = (await q('SELECT 1 FROM wh_storer_user WHERE storer = $1 AND party = $2', [storer.id, user.party_id])).length;
-        if (!s) await write('INSERT INTO wh_storer_user (storer, party) VALUES ($1, $2)', [storer.id, user.party_id]);
+        if (!s) await write('INSERT INTO wh_storer_user (storer, party, created_at, updated_at) VALUES ($1, $2, NOW(), NOW())', [storer.id, user.party_id]);
         step(`Gán chủ hàng ${opts.storer}`, s ? 'exists' : 'create', '');
     } else {
         step('Gán role / kho / chủ hàng', 'create', 'sau khi tạo tài khoản và role');
@@ -261,8 +262,8 @@ async function run(client, opts, env){
         if (cur){
             await write('UPDATE res_setting SET _value = $2, updated_at = NOW() WHERE id = $1', [id, value]);
         } else {
-            await write(`INSERT INTO res_setting (id, name, description, module, category, datatype, _value)
-                VALUES ($1, $2, '', $3, 'integ.xeca', $4, $5)`, [id, name, MODULE, datatype, value]);
+            await write(`INSERT INTO res_setting (id, name, description, module, category, datatype, _value, created_at, updated_at)
+                VALUES ($1, $2, '', $3, 'integ.xeca', $4, $5, NOW(), NOW())`, [id, name, MODULE, datatype, value]);
         }
         step(`Setting ${id}`, cur ? 'update' : 'create', `${cur ? cur._value + ' → ' : ''}${value}`);
     }
