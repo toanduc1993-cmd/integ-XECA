@@ -178,8 +178,97 @@ describe('Tạo yêu cầu XECA — điều phối', () => {
         const r = await C.createRequest(model, base());
         assert.equal(r.status, 'draft');
         assert.match(r.error, /Chưa chọn đơn vị vận chuyển/);
-        const saved = calls.find(c => c.sql.startsWith('INSERT INTO xeca_link'));
+        const saved = calls.filter(c => c.sql.startsWith('INSERT INTO xeca_link')).pop();
         assert.deepEqual(saved.params.slice(0, 3), [700, 900, 1]);
         assert.match(saved.params[3], /^TẠO YÊU CẦU: /);
+    });
+});
+
+describe('Tạo yêu cầu XECA — YCBS-01 chặng 1: mã nhóm đơn, người nhận tại bến', () => {
+    it('should accept group_code and hub_receiver on leg 1 only', () => {
+        R.checkInput(base({group_code: 'G-01', hub_receiver: {name: 'Anh Nam', phone: '0912345678', time: '2026-10-28T08:00:00.000Z'}}));
+        invalid(() => R.checkInput(base({leg: 2, customer: 9, group_code: 'G-01'})));
+        invalid(() => R.checkInput(base({hub_receiver: {phone: 'abc'}})));
+    });
+
+    it('should save group_code and receiver on xeca_link before READY', async () => {
+        const order = [];
+        const routes = CONFIG_ROUTES.concat([['SELECT status FROM tp_order', [{status: 1}]]]);
+        const {model, calls} = fakeModel({routes, ready: async () => { order.push('ready'); }});
+        await C.createRequest(model, base({group_code: 'G-01', hub_receiver: {name: 'Anh Nam'}}));
+        const i = calls.findIndex(c => c.sql.startsWith('INSERT INTO xeca_link'));
+        assert.ok(i >= 0);
+        assert.deepEqual(calls[i].params.slice(3, 5), ['G-01', JSON.stringify({name: 'Anh Nam'})]);
+    });
+});
+
+describe('Tạo lệnh giao XECA từ phiếu OUT có sẵn (b14, YCBS-01 §5.6)', () => {
+    const lot = (id, location, qty, exp) => ({id, location, qty_instock: qty, expired_date: exp});
+
+    it('should allocate FEFO in one location and skip lots without expiry', () => {
+        const stock = new Map([[501, [lot(1, 10, 5, null), lot(2, 10, 4, '2027-01-01'), lot(3, 11, 20, '2027-02-01'), lot(4, 10, 10, '2027-03-01')]]]);
+        const plans = R.planOutHolds([{id: 11, product: 501, product_code: 'SP1', qty_base: 12}], stock);
+        assert.deepEqual(plans.get(11), {loc_from: 10, allocated: [{id: 2, qty_select: 4}, {id: 4, qty_select: 8}]});
+    });
+
+    it('should not reuse stock across lines of the same product', () => {
+        const stock = new Map([[501, [lot(2, 10, 10, '2027-01-01'), lot(3, 10, 10, '2027-02-01')]]]);
+        const plans = R.planOutHolds([{id: 11, product: 501, product_code: 'SP1', qty_base: 8}, {id: 12, product: 501, product_code: 'SP1', qty_base: 8}], stock);
+        assert.deepEqual(plans.get(12).allocated, [{id: 2, qty_select: 2}, {id: 3, qty_select: 6}]);
+    });
+
+    it('should report the shortage per line and create nothing', () => {
+        const stock = new Map([[501, [lot(2, 10, 3, '2027-01-01'), lot(5, 10, 100, null)]], [502, [lot(6, 10, 4, '2027-01-01'), lot(7, 11, 4, '2027-01-01')]]]);
+        assert.throws(() => R.planOutHolds([{id: 11, product: 501, product_code: 'SP1', qty_base: 5}, {id: 12, product: 502, product_code: 'SP2', qty_base: 6}], stock),
+            e => e instanceof R.RequestError && /SP1: cần 5, tồn khả dụng có hạn dùng 3 — thiếu 2/.test(e.details[0])
+                && /SP2: .*không có vị trí nào đủ/.test(e.details[1]));
+    });
+
+    const OUT_REF = '1b2f6c1e-3d4a-4b5c-8d9e-0f1a2b3c4d5e';
+    const outRoutes = (over = {}) => [
+        ['SELECT id, code, status FROM tp_order WHERE reference', over.existing || []],
+        ['SELECT * FROM wh_inventory WHERE id', [Object.assign({id: 900, code: 'OUT.1', operation: 2, source: 173, status: 11, owner: 20, reference: 'V4-1'}, over.inv)]],
+        ['SELECT o.id, o.code FROM wh_inventory_line', over.open || []],
+        ['SELECT * FROM wh_inventory_buyer', [{id: 900, customer: 9, shipto: 300, name: 'BĐ Ba Đình', phone: '0911111111'}]],
+        ['SELECT c.id, c.name, c.contact_number', [{id: 9, name: 'BĐ Ba Đình', address: 301, external_code: 'BD01'}]],
+        ['SELECT l.id, l.product, l.unit', [{id: 31, product: 501, unit: 124, quantity: 6, qty_base: 6, status: 1, product_code: 'SP1', name: 'Sp', code: 'SP1'}]],
+        ['SELECT l.id, l.location', [{id: 5001, location: 1, qty_instock: 50, expired_date: '2027-01-01'}]],
+        ['SELECT id, meta FROM wh_inventory', [{id: 900, meta: null}]],
+        ['SELECT hold_plan FROM xeca_link', [{hold_plan: [{loc_from: 1, allocated: [{id: 5001, qty_select: 6}]}]}]],
+        ['SELECT id, unit, quantity, status FROM wh_inventory_line', [{id: 31, unit: 124, quantity: 6, status: 1}]],
+        ['SELECT status FROM tp_order', [{status: 1}]],
+    ].concat(CONFIG_ROUTES);
+    const input = {inventory: 900, planned_date: '2026-10-29', client_ref: OUT_REF};
+
+    it('should create the order, save the hold plan, hold lots and move to READY', async () => {
+        const held = [];
+        let readied = null;
+        const {model, calls} = fakeModel({routes: outRoutes(), hold: async (id, lines) => held.push(...lines), ready: async id => { readied = id; }});
+        const r = await C.createFromOut(model, input);
+        assert.deepEqual([r.status, r.tp_order, r.inventory_code], ['ready', 700, 'OUT.1']);
+        const link = calls.find(c => c.sql.startsWith('INSERT INTO xeca_link'));
+        assert.deepEqual(JSON.parse(link.params[5]), [{loc_from: 1, allocated: [{id: 5001, qty_select: 6}]}]);
+        assert.deepEqual(held.map(h => [h.id, h.loc_from]), [[31, 1]]);
+        assert.equal(readied, 700);
+    });
+
+    it('should refuse an OUT already linked to an open XECA order (one open KV2 per OUT)', async () => {
+        const {model, calls} = fakeModel({routes: outRoutes({open: [{id: 650, code: 'TO.650'}]})});
+        await assert.rejects(C.createFromOut(model, input), e => /đã gắn lệnh giao XECA TO.650/.test(e.message));
+        assert.ok(!calls.some(c => c.sql === 'BEGIN'));
+    });
+
+    it('should refuse an OUT not shipped from a hub, or already shipped', async () => {
+        const {model} = fakeModel({routes: outRoutes({inv: {source: 5}})});
+        await assert.rejects(C.createFromOut(model, input), e => /không xuất từ kho trung chuyển/.test(e.message));
+        const {model: m2} = fakeModel({routes: outRoutes({inv: {status: 22}})});
+        await assert.rejects(C.createFromOut(m2, input), e => /không còn ở trạng thái chờ xuất/.test(e.message));
+    });
+
+    it('should return the existing order for a repeated client_ref', async () => {
+        const {model, calls} = fakeModel({routes: outRoutes({existing: [{id: 700, code: 'TO.700', status: 20}]})});
+        const r = await C.createFromOut(model, input);
+        assert.equal(r.duplicate, true);
+        assert.ok(!calls.some(c => c.sql === 'BEGIN'));
     });
 });

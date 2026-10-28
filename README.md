@@ -16,13 +16,16 @@ Tài liệu gốc (repo `xeca-khovan`):
 | Thành phần | Vai trò |
 |---|---|
 | `providers/xeca-khovan.js` | Service Provider: gọi `POST {baseUrl}/api/v2/kv.request/ingest` (HTTP Basic), xác thực webhook |
-| `lib/payload.js` | Dựng envelope. Chặng 1: 1 dòng XECA = 1 dòng phiếu. Chặng 2: tách theo **lô đã giữ**, `source_line_id = "{dòng}:{dòng lô nguồn}"`. Không gửi giá |
-| `worker.js` + `lib/push.js` | Vận đơn carrier `xeca` chuyển READY → `created` / `updated`; chuyển CANCELLED → `cancelled`. Queue `xeca-push`, retry 10 lần |
+| `lib/payload.js` | Dựng envelope. Chặng 1: 1 dòng XECA = 1 dòng phiếu, kèm mã nhóm đơn + người nhận tại bến. Chặng 2: tách theo **lô đã giữ**, `source_line_id = "{dòng}:{dòng lô nguồn}"`, kèm giá bán phiếu OUT. Mọi dòng có `unit_weight` |
+| `worker.js` + `lib/push.js` | Vận đơn carrier `xeca` chuyển READY → `created` / `updated`; chuyển CANCELLED → `cancelled`. Queue `xeca-push`, gửi lại ≈ 24 giờ rồi thông báo |
 | `index.js` | `POST /integ/xeca/:provider/events`: nhận sự kiện, xác thực `Bearer <webhookToken>` |
 | `lib/handlers.js` | Xử lý sự kiện dưới tài khoản dịch vụ; chỉ gọi method có sẵn (`ship`, `receive`, `write`, `tp.order._update_status`) |
 | `models/xeca.link` / `xeca.event.inbox` / `xeca.lot.proposal` | Liên kết vận đơn ↔ XECA; nhật ký sự kiện (idempotent theo `event_id`, thứ tự theo `seq`); đề xuất đổi lô |
 | `views/request-new.pug` + `lib/request.js`, `lib/create-request.js` | **Tạo yêu cầu XECA** — bước 1 (chặng 1) và bước 14 (chặng 2) trên một màn: tạo phiếu kho + vận đơn (1 transaction, chủ hàng chung), giữ lô chặng 2 (FEFO gợi ý, sửa được), chuyển Sẵn sàng. Quyền `integ_xeca_create`. SPEC-lilog-btcom-tich-hop §7 |
 | `views/links.pug`, `views/lot-proposals.pug` | Menu Vận chuyển → XECA: vận đơn gửi XECA (gửi lại, **thử lại** vận đơn còn nháp, chốt chênh lệch); duyệt đổi lô |
+| `lib/ship-out.js` (YCBS-01, SPEC-ycbs01 T8) | Chặng 1, b7 — thủ kho kho tổng trên màn *Vận đơn gửi XECA*, quyền `integ_xeca_ship`: **Xuất kho XECA** (FEFO trên cả kho, tách theo vị trí — `pick-plan.js`; báo XECA `stock_shipped`), **In tờ khai** (XECA cấp số, trả PDF 02 liên — `provider.tokhai`), **Nhập lại phần chênh** (phiếu nhập trả về kho tổng, giữ lô/HSD, nhập ngay; báo lần n+1), **Gửi lại lô / HSD** (`lot_updated`). Sự kiện `picked_up` chỉ còn đưa vận đơn tới PICKED; `stocked_in` nhập theo lô gốc |
+| b14 từ phiếu OUT có sẵn (`create_from_out`) | Chặng 2: chọn một phiếu xuất kho tại kho trung chuyển (người mua là điểm VNPOST), chỉ nhập ngày giao + ghi chú. Giữ lô FEFO, bỏ lô thiếu HSD, một vị trí; thiếu tồn thì chặn. Một lệnh giao mở cho mỗi phiếu. Payload thêm `v4_order_code`, `unit_price`, `pack_size` (`items_per_box`), `unit_weight` |
+| `GET /integ/xeca/:provider/stock?warehouse=<mã kho>` | XECA tra tồn kho trung chuyển theo lô (Bearer = `webhookToken`, chỉ kho đang là hub) — `lib/hub-stock.js` |
 | `wh.inventory.close_shortage()` (module warehouse) | Chốt phần đã xuất mà kho đích không nhận là hao hụt (quyền `wh_inv_close_shortage`) |
 
 ## Cài đặt
@@ -55,7 +58,7 @@ node modules/integ-xeca/scripts/setup-xeca.js --hn HN --hn HCM --sn-code XECA_VM
 ### Từng bước (làm tay)
 
 1. Thêm `'integ-xeca'` vào `config.modules`, sau `transport`, trước `nofrontend`.
-2. Tạo bảng: chạy `npm run migrate` (migration `1793100000001_integ-xeca`, `1793100000002_integ-xeca-hub`), **hoặc** `node scripts/setup.js db --sync --module integ-xeca`. Cách thứ hai dùng khi DB chưa theo kịp các migration upstream; model tự tạo đủ index trong `sync()`/`init()`, nên chạy migration sau đó cũng không tạo trùng.
+2. Tạo bảng: chạy `npm run migrate` (migration `1793100000001_integ-xeca`, `1793100000002_integ-xeca-hub`, `1793100000003_integ-xeca-ycbs01`), **hoặc** `node scripts/setup.js db --sync --module integ-xeca`. Cách thứ hai dùng khi DB chưa theo kịp các migration upstream; model tự tạo đủ index trong `sync()`/`init()`, nên chạy migration sau đó cũng không tạo trùng.
 3. **Kho trung chuyển** (ADR XK-0006, mỗi đối tác một hoặc nhiều kho — vd Sao Nghệ, Văn Minh): tạo kho có địa chỉ + toạ độ và **1 vị trí nhận** (ví dụ `SN-01`), rồi thêm dòng ở *Vận chuyển → XECA → Kho trung chuyển* (kho, vị trí nhận, tên đối tác). Không còn setting `sn_warehouse` / `sn_location`; chưa có hub thì không tạo được yêu cầu XECA.
 4. **Đơn vị vận chuyển:** tạo `tp.carrier` với provider **XECA Kho vận** (`xeca`).
 5. **Tài khoản dịch vụ** `svc-xeca` (setting `integ.xeca.service_user`), **không phải admin**:

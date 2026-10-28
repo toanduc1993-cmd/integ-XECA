@@ -5,6 +5,7 @@ const rateLimit = require('express-rate-limit');
 const p = require('./auth');
 const {KEYS} = require('./lib/settings');
 const {handleEvent, EventError} = require('./lib/handlers');
+const {hubStock, StockError} = require('./lib/hub-stock');
 
 /**
  * Tích hợp XECA Kho vận (ADR XK-0002/0003; PLAN-lilog-btcom-tich-hop-xeca).
@@ -43,13 +44,19 @@ root.init = function(app){
 
 // ─── Webhook nhận sự kiện (không dùng session — xác thực bằng token của provider) ───────────
 const eventLimit = rateLimit({windowMs: 60 * 1000, limit: 600, standardHeaders: true, legacyHeaders: false});
+
+/** Xác thực Bearer = webhookToken của Service Provider :provider. */
+async function providerAuthorized(req){
+    const SP = req.db.getModel('sys.service.provider');
+    const exist = await req.db.pool.query('SELECT 1 FROM sys_service_provider WHERE id = $1', [req.params.provider]);
+    const client = exist.rowCount ? await SP.get_provider(req.params.provider) : null;
+    const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    return Boolean(client && typeof client.check_webhook_token === 'function' && client.check_webhook_token(token));
+}
+
 root.router.post('/:provider/events', eventLimit, async function(req, res){
     try {
-        const SP = req.db.getModel('sys.service.provider');
-        const exist = await req.db.pool.query('SELECT 1 FROM sys_service_provider WHERE id = $1', [req.params.provider]);
-        const client = exist.rowCount ? await SP.get_provider(req.params.provider) : null;
-        const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-        if (!client || typeof client.check_webhook_token !== 'function' || !client.check_webhook_token(token)){
+        if (!(await providerAuthorized(req))){
             return res.status(401).json({ok: false, error: {code: 'UNAUTHORIZED'}});
         }
         const result = await handleEvent(req.db, req.body);
@@ -59,6 +66,20 @@ root.router.post('/:provider/events', eventLimit, async function(req, res){
         if (http >= 500) req.core.logger.error({stack: e.stack, category: 'integ-xeca.event'}, e.message);
         else req.core.logger.warn({code: e.code, details: e.details, category: 'integ-xeca.event'}, 'xeca event rejected');
         res.status(http).json({ok: false, error: {code: e.code || 'ERROR', message: e.message, details: e.details || []}});
+    }
+});
+
+// Tra tồn kho trung chuyển cho XECA (YCBS-01 §11.3) — cùng token với webhook sự kiện.
+root.router.get('/:provider/stock', eventLimit, async function(req, res){
+    try {
+        if (!(await providerAuthorized(req))){
+            return res.status(401).json({ok: false, error: {code: 'UNAUTHORIZED'}});
+        }
+        res.json(Object.assign({ok: true}, await hubStock(req.db, req.query.warehouse)));
+    } catch (e){
+        const http = e instanceof StockError ? e.http : 500;
+        if (http >= 500) req.core.logger.error({stack: e.stack, category: 'integ-xeca.stock'}, e.message);
+        res.status(http).json({ok: false, error: {code: e.code || 'ERROR', message: e.message}});
     }
 });
 
@@ -85,6 +106,19 @@ rt.get('integ-xeca-request-new', '/requests/new', render('request-new', p.CREATE
 rt.get('integ-xeca-links', '/links', render('links', p.VIEW));
 rt.get('integ-xeca-hubs', '/hubs', render('hubs', p.MANAGE));
 rt.get('integ-xeca-lot-proposals', '/lot-proposals', render('lot-proposals', p.VIEW));
+// b7 — "In tờ khai": PDF 02 liên do XECA cấp (SPEC-ycbs01 §11.2 L5). ?reprint=1&reason=… khi in lại.
+rt.get('integ-xeca-tokhai', '/links/:id/tokhai.pdf', async function(req, res, next){
+    try {
+        req.required(p.SHIP);
+        const Link = req.db.getModel('xeca.link', {user: req.user});
+        const r = await Link.print_tokhai({tp_order: req.params.id, reprint: req.query.reprint === '1', reason: req.query.reason || undefined});
+        res.set('Content-Type', 'application/pdf');
+        res.set('Content-Disposition', `inline; filename="${encodeURIComponent(r.file.name || r.no + '.pdf')}"`);
+        res.send(Buffer.from(r.file.base64, 'base64'));
+    } catch (e){
+        res.status(422).type('text/plain; charset=utf-8').send(e.message);
+    }
+});
 rt.build(root.router);
 
 modTransport.nav.register([

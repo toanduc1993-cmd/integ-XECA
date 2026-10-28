@@ -30,24 +30,73 @@ block main
           el-select(v-model="form.hub", placeholder="Chọn kho trung chuyển", style="width:100%", @change="resetLines")
             el-option(v-for="h in opts.hubs", :key="h.id", :value="h.id", :label="h.partner + ' · ' + h.name")
         .col-md-3.form-group(v-if="form.leg === 2")
-          label Điểm VNPOST nhận
-          el-select(v-model="form.customer", filterable, placeholder="Chọn điểm VNPOST", style="width:100%", @change="customerChange")
+          label Điểm VNPOST (lọc)
+          el-select(v-model="form.customer", filterable, clearable, placeholder="Tất cả", style="width:100%", @change="loadOuts")
             el-option(v-for="c in opts.customers", :key="c.id", :value="c.id", :label="c.code + ' · ' + c.name")
         .col-md-3.form-group
           label Ngày mong muốn
           input.form-control(type="date", v-model="form.planned_date")
-      .row
+      .row(v-if="form.leg === 1")
         .col-md-3.form-group
           label Người nhận
           input.form-control(v-model.trim="form.receiver_name")
         .col-md-3.form-group
           label SĐT người nhận{{receiverPlace ? ' (' + receiverPlace + ')' : ''}}
           input.form-control(v-model.trim="form.receiver_phone")
+        .col-md-3.form-group
+          label Mã nhóm đơn (tuỳ chọn)
+          input.form-control(v-model.trim="form.group_code", maxlength="50")
+      //- YCBS-01 §5.1: người của đối tác nhận hàng tại bến (tuỳ chọn) — chỉ tài xế XECA được giao thấy SĐT.
+      .row(v-if="form.leg === 1")
+        .col-md-3.form-group
+          label Người nhận tại bến
+          input.form-control(v-model.trim="form.hub_receiver.name", maxlength="250")
+        .col-md-3.form-group
+          label SĐT người nhận tại bến
+          input.form-control(v-model.trim="form.hub_receiver.phone", maxlength="20")
+        .col-md-2.form-group
+          label Giờ hẹn tại bến
+          input.form-control(type="datetime-local", v-model="form.hub_receiver.time")
+        .col-md-4.form-group
+          label Ghi chú cho tài xế
+          input.form-control(v-model="form.hub_receiver.note", maxlength="250")
+      .row
         .col-md-6.form-group
           label Ghi chú
           input.form-control(v-model="form.notes")
 
-  .kt-portlet
+  //- b14 (YCBS-01 §5.6): chọn MỘT phiếu xuất kho có sẵn, không sửa dòng; Lilog giữ lô FEFO (bỏ lô thiếu HSD, một vị trí).
+  .kt-portlet(v-if="form.leg === 2")
+    .kt-portlet__head
+      .kt-portlet__head-label
+        h3.kt-portlet__head-title Phiếu xuất kho
+      .kt-portlet__head-toolbar
+        input.form-control.form-control-sm.mr-2(v-model.trim="outFilter.q", placeholder="Mã phiếu / mã đơn V4", style="width:200px;", @keyup.enter="loadOuts")
+        input.form-control.form-control-sm.mr-2(type="date", v-model="outFilter.date", style="width:160px;", @change="loadOuts")
+        button.btn.btn-sm.btn-outline-brand(@click="loadOuts") Tìm
+    .kt-portlet__body.kt-portlet__body--fit
+      table.table.table-hover.mb-0
+        thead
+          tr
+            th
+            th Phiếu
+            th Mã đơn V4
+            th Điểm VNPOST
+            th Ngày
+            th Số dòng
+        tbody
+          tr(v-for="o in outs", :key="o.id", @click="form.inventory = o.id", style="cursor:pointer;")
+            td
+              input(type="radio", :value="o.id", v-model="form.inventory")
+            td {{o.code}}
+            td {{o.v4_order_code}}
+            td {{o.customer_code}} · {{o.customer_name}}
+            td {{fmtDate(o.planned_date)}}
+            td {{o.line_count}}
+          tr(v-if="!outs.length")
+            td.kt-font-muted(colspan="6") Không có phiếu xuất kho chờ giao XECA tại kho trung chuyển này
+
+  .kt-portlet(v-if="form.leg === 1")
     .kt-portlet__head
       .kt-portlet__head-label
         h3.kt-portlet__head-title Hàng hoá
@@ -93,7 +142,7 @@ block main
         div(v-for="e in errors") {{e}}
       .alert.alert-success(v-if="result")
         div
-          | Đã tạo phiếu
+          | {{form.leg === 1 ? 'Đã tạo phiếu' : 'Phiếu'}}
           b {{result.inventory_code}}
           |  + vận đơn
           b {{result.tp_order_code}}
@@ -121,7 +170,9 @@ block script
       data: {
         opts: {storers: [], warehouses: [], customers: [], hubs: []},
         form: {leg: 1, owner: null, source: null, hub: null, customer: null, planned_date: new Date().toISOString().slice(0, 10),
-          receiver_name: '', receiver_phone: '', notes: ''},
+          receiver_name: '', receiver_phone: '', notes: '', group_code: '', inventory: null,
+          hub_receiver: {name: '', phone: '', time: '', note: ''}},
+        outs: [], outFilter: {q: '', date: ''},
         lines: [], errors: [], result: null, busy: false, clientRef: uuid(), seq: 0
       },
       computed: {
@@ -140,7 +191,13 @@ block script
           return this.$http.post('#{url("common-model-execute")}', {model: 'xeca.link', method: method, args: args})
             .then(function(res){ if (!res.body.ok) throw new Error(res.body.message); return res.body.result; });
         },
-        setLeg: function(leg){ this.form.leg = leg; this.form.customer = null; this.resetLines(); this.loadOptions(); },
+        setLeg: function(leg){ this.form.leg = leg; this.form.customer = null; this.form.inventory = null; this.resetLines(); this.loadOptions(); },
+        loadOuts: function(){
+          var vm = this;
+          if (vm.form.leg !== 2 || !vm.form.hub) return;
+          vm.call('request_outs', [{hub: vm.form.hub, customer: vm.form.customer || undefined, q: vm.outFilter.q || undefined,
+            date: vm.outFilter.date || undefined}]).then(function(r){ vm.outs = r; }).catch(function(e){ toastr.error(e.message); });
+        },
         loadOptions: function(){
           var vm = this;
           vm.call('request_options', [vm.form.leg]).then(function(o){
@@ -152,6 +209,7 @@ block script
             }
             if (vm.form.leg === 1 && !vm.form.source && o.warehouses && o.warehouses.length) vm.form.source = o.warehouses[0].id;
             if (!vm.lines.length) vm.addLine();
+            vm.loadOuts();
           }).catch(function(e){ vm.errors = [e.message]; });
         },
         hubWarehouse: function(){
@@ -159,12 +217,8 @@ block script
           return h ? h.warehouse : null;
         },
         warehouse: function(){ return this.form.leg === 1 ? this.form.source : this.hubWarehouse(); },
-        customerChange: function(){
-          var c = this.opts.customers.find(function(x){ return x.id === this.form.customer; }, this);
-          if (c){ this.form.receiver_name = c.receiver_name; this.form.receiver_phone = c.receiver_phone; }
-        },
         addLine: function(){ this.lines.push({key: ++this.seq, product: null, unit: null, quantity: 0, units: [], base_unit: null, available: 0, lots: []}); },
-        resetLines: function(){ this.lines = []; this.addLine(); this.result = null; },
+        resetLines: function(){ this.lines = []; this.addLine(); this.result = null; if (this.form.leg === 2) this.loadOuts(); },
         unitOf: function(l){ return l.units.find(function(u){ return u.id === l.unit; }); },
         baseQty: function(l){
           var u = this.unitOf(l); if (!u) return 0;
@@ -187,9 +241,23 @@ block script
         productChange: function(l){ l.unit = null; this.loadStock(l); },
         quantityChange: function(l){ if (this.form.leg === 2) this.loadStock(l); },
         fmtDate: function(d){ return d ? new Date(d).toLocaleDateString('vi-VN') : '—'; },
+        submitOut: function(){
+          var vm = this;
+          if (!vm.form.inventory){ vm.errors = ['Chọn một phiếu xuất kho']; return; }
+          var data = {inventory: vm.form.inventory, planned_date: vm.form.planned_date, client_ref: vm.clientRef};
+          if (vm.form.notes) data.notes = vm.form.notes;
+          vm.busy = true;
+          vm.call('create_from_out', [data]).then(function(r){
+            if (r.status === 'ready') toastr.success('Đã tạo lệnh giao và gửi XECA: ' + r.tp_order_code);
+            else toastr.warning('Đã tạo nhưng còn nháp: ' + r.tp_order_code);
+            vm.clientRef = uuid(); vm.form.inventory = null; vm.loadOuts(); vm.result = r;
+          }).catch(function(e){ vm.errors = String(e.message).split('; '); })
+            .then(function(){ vm.busy = false; });
+        },
         submit: function(){
           var vm = this;
           vm.errors = []; vm.result = null;
+          if (vm.form.leg === 2) return vm.submitOut();
           var data = {leg: vm.form.leg, owner: vm.form.owner, planned_date: vm.form.planned_date, client_ref: vm.clientRef,
             receiver_name: vm.form.receiver_name, receiver_phone: vm.form.receiver_phone,
             lines: vm.lines.filter(function(l){ return l.product; }).map(function(l){
@@ -200,13 +268,20 @@ block script
             })};
           if (vm.form.notes) data.notes = vm.form.notes;
           data.hub = vm.form.hub;
-          if (vm.form.leg === 1) data.source = vm.form.source; else data.customer = vm.form.customer;
+          data.source = vm.form.source;
+          if (vm.form.group_code) data.group_code = vm.form.group_code;
+          var hr = {};
+          ['name', 'phone', 'time', 'note'].forEach(function(k){ if (vm.form.hub_receiver[k]) hr[k] = vm.form.hub_receiver[k]; });
+          // Giờ hẹn nhập theo giờ máy (Việt Nam) -> ISO có múi giờ (YCBS-01 §11.1).
+          if (hr.time) hr.time = new Date(hr.time).toISOString();
+          if (Object.keys(hr).length) data.hub_receiver = hr;
           vm.busy = true;
           vm.call('create_request', [data]).then(function(r){
             vm.result = r;
             if (r.status === 'ready') toastr.success('Đã tạo và gửi XECA: ' + r.tp_order_code);
             else toastr.warning('Đã tạo nhưng còn nháp: ' + r.tp_order_code);
             vm.clientRef = uuid(); // form mới → yêu cầu mới
+            vm.form.group_code = ''; vm.form.hub_receiver = {name: '', phone: '', time: '', note: ''};
             vm.resetLines(); vm.result = r;
           }).catch(function(e){ vm.errors = String(e.message).split('; '); })
             .then(function(){ vm.busy = false; });

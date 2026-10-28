@@ -45,7 +45,7 @@
 const yargs = require('yargs');
 
 const SVC_GRANTS = ['wh_inv_ship', 'wh_inv_receive', 'wh_inv_create', 'wh_view', 'tp_view'];
-const OPS_GRANTS = ['integ_xeca_view', 'integ_xeca_create', 'integ_xeca_manage', 'integ_xeca_lot_approve', 'wh_inv_close_shortage'];
+const OPS_GRANTS = ['integ_xeca_view', 'integ_xeca_create', 'integ_xeca_manage', 'integ_xeca_lot_approve', 'integ_xeca_ship', 'wh_inv_close_shortage'];
 const MIGRATION = '1793100000001_integ-xeca';
 const MODULE = 'integ-xeca';
 const DEFAULT_PROVIDER = 'xeca-khovan';

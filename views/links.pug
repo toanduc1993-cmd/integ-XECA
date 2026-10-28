@@ -23,29 +23,65 @@ block main
             th Phiếu kho
             th Mã XECA
             th Trạng thái XECA
+            th Xuất kho
             th Lỗi gần nhất
             th Cập nhật
             th
-        tbody
-          tr(v-for="r in rows", :key="r.tp_order")
+        tbody(v-for="r in rows", :key="r.tp_order")
+          tr
             td {{r.tp_order_code || r.tp_order}}
+              div.kt-font-muted(v-if="r.group_code", style="font-size:12px;") Nhóm {{r.group_code}}
             td {{r.leg}}
             td {{r.inventory_code || r.inventory}}
             td {{r.xeca_code}}
             td {{r.xeca_status}}
+            td(style="white-space:nowrap; font-size:12px;")
+              span(v-if="r.leg === 1 && r.shipped_report_no > 0") Đã xuất (lần {{r.shipped_report_no}})
+                br
+                span.kt-font-muted {{fmt(r.last_shipped_at)}}
+              span.kt-font-muted(v-else-if="r.leg === 1") Chưa xuất
             td.kt-font-danger(style="max-width:320px; font-size:12px;") {{r.last_error}}
             td {{fmt(r.updated_at)}}
             td(style="white-space:nowrap;")
               button.btn.btn-sm.btn-brand.mr-1(v-if="r.tp_order_status === 1", @click="continueRequest(r)", title="Vận đơn còn nháp: giữ lô (chặng 2) rồi chuyển Sẵn sàng") Thử lại
               button.btn.btn-sm.btn-outline-brand.mr-1(v-else, @click="resend(r)") Gửi lại
-              button.btn.btn-sm.btn-outline-warning(v-if="r.leg === 1", @click="closeShortage(r)") Chốt chênh lệch
-          tr(v-if="!rows.length")
-            td.kt-font-muted(colspan="8") Chưa có vận đơn nào gửi XECA
+              button.btn.btn-sm.btn-outline-warning.mr-1(v-if="r.leg === 1", @click="closeShortage(r)") Chốt chênh lệch
+              template(v-if="r.leg === 1 && r.xeca_request_id")
+                button.btn.btn-sm.btn-success.mr-1(v-if="!(r.shipped_report_no > 0)", @click="shipOut(r)", :disabled="busy",
+                  title="Xuất phiếu chuyển kho theo FEFO trên kho tổng, báo XECA — trước khi tài xế XECA nhận hàng") Xuất kho XECA
+                template(v-else)
+                  button.btn.btn-sm.btn-brand.mr-1(@click="printTokhai(r)", title="XECA cấp số và trả bản in 02 liên") In tờ khai
+                  button.btn.btn-sm.btn-outline-brand.mr-1(@click="toggleDiff(r)", title="Tài xế báo chênh lệch: nhập lại kho tổng phần chênh từng lô") Nhập lại phần chênh
+                  button.btn.btn-sm.btn-outline-secondary(@click="sendLotUpdate(r)", title="Sau khi sửa lô / hạn dùng trên phiếu") Gửi lại lô / HSD
+          tr(v-if="diff && diff.tp_order === r.tp_order")
+            td(colspan="9")
+              div.mb-2 Nhập lại kho tổng phần chênh (giữ lô, hạn dùng gốc; ghi nhận ngay). XECA sẽ huỷ tờ khai cũ — in tờ khai mới, thu hồi 02 liên cũ.
+              table.table.table-sm.mb-2
+                thead
+                  tr
+                    th Dòng
+                    th Lô
+                    th HSD
+                    th Đã xuất
+                    th(style="width:160px;") Nhập lại
+                tbody
+                  tr(v-for="l in diff.lines", :key="l.source_line_id + ':' + l.lot")
+                    td {{l.source_line_id}}
+                    td {{l.lot}}
+                    td {{l.expired_date}}
+                    td {{l.qty}}
+                    td
+                      input.form-control.form-control-sm(type="number", min="0", :max="l.qty", step="any", v-model="l.back")
+              button.btn.btn-sm.btn-brand.mr-1(@click="returnDiff", :disabled="busy") Nhập lại và báo XECA
+              button.btn.btn-sm.btn-secondary(@click="diff = null") Đóng
+        tbody(v-if="!rows.length")
+          tr
+            td.kt-font-muted(colspan="9") Chưa có vận đơn nào gửi XECA
 block script
   script.
     var app = new Vue({
       el: '#vueapp',
-      data: {rows: [], filter: ''},
+      data: {rows: [], filter: '', busy: false, diff: null},
       created: function(){ this.load(); },
       methods: {
         call: function(model, method, args){
@@ -76,6 +112,40 @@ block script
           if (!reason) return;
           vm.call('wh.inventory', 'close_shortage', [r.inventory, [], reason]).then(function(x){ toastr.success('Đã chốt ' + x.closed + ' dòng'); vm.load(); })
             .catch(function(e){ toastr.error(e.message); });
+        },
+        shipOut: function(r){
+          var vm = this;
+          if (!confirm('Xuất phiếu ' + (r.inventory_code || r.inventory) + ' theo FEFO trên kho tổng và báo XECA?')) return;
+          vm.busy = true;
+          vm.call('xeca.link', 'ship_out', [r.tp_order]).then(function(x){
+            toastr.success('Đã xuất kho, đang báo XECA (' + x.lines.length + ' dòng lô). Bấm "In tờ khai" sau ít giây.');
+            vm.load();
+          }).catch(function(e){ toastr.error(e.message); }).then(function(){ vm.busy = false; });
+        },
+        printTokhai: function(r){
+          // XECA ghi nhật ký in; từ lần thứ hai bản in có dòng "BẢN IN LẠI LẦN n".
+          window.open('#{url("integ-xeca-links")}'.replace(/\/links$/, '') + '/links/' + r.tp_order + '/tokhai.pdf', '_blank');
+        },
+        toggleDiff: function(r){
+          if (this.diff && this.diff.tp_order === r.tp_order){ this.diff = null; return; }
+          this.diff = {tp_order: r.tp_order, lines: (r.shipped_lines || []).map(function(l){ return Object.assign({back: ''}, l); })};
+        },
+        returnDiff: function(){
+          var vm = this;
+          var items = vm.diff.lines.filter(function(l){ return Number(l.back) > 0; })
+            .map(function(l){ return {source_line_id: l.source_line_id, lot: l.lot, qty: Number(l.back)}; });
+          if (!items.length){ toastr.warning('Nhập số nhập lại ở ít nhất một dòng'); return; }
+          vm.busy = true;
+          vm.call('xeca.link', 'return_diff', [{tp_order: vm.diff.tp_order, items: items}]).then(function(x){
+            toastr.success('Đã nhập lại, báo XECA lần ' + x.report_no + '. In tờ khai mới.');
+            vm.diff = null; vm.load();
+          }).catch(function(e){ toastr.error(e.message); }).then(function(){ vm.busy = false; });
+        },
+        sendLotUpdate: function(r){
+          var vm = this;
+          vm.call('xeca.link', 'send_lot_update', [r.tp_order]).then(function(x){
+            toastr[x.changes.length ? 'success' : 'info'](x.changes.length ? 'Đã gửi ' + x.changes.length + ' thay đổi lô / HSD' : 'Lô / HSD không đổi so với lần báo trước');
+          }).catch(function(e){ toastr.error(e.message); });
         },
         fmt: function(ts){ return ts ? new Date(ts).toLocaleString('vi-VN') : ''; }
       }
