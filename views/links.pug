@@ -36,7 +36,7 @@ block main
             td {{r.xeca_code}}
             td {{r.xeca_status}}
             td(style="white-space:nowrap; font-size:12px;")
-              span(v-if="r.leg === 1 && r.shipped_report_no > 0") Đã xuất (lần {{r.shipped_report_no}})
+              span(v-if="r.leg === 1 && reported(r)") Đã xuất (lần {{r.shipped_report_no}})
                 br
                 span.kt-font-muted {{fmt(r.last_shipped_at)}}
               span.kt-font-muted(v-else-if="r.leg === 1") Chưa xuất
@@ -47,7 +47,7 @@ block main
               button.btn.btn-sm.btn-outline-brand.mr-1(v-else, @click="resend(r)") Gửi lại
               button.btn.btn-sm.btn-outline-warning.mr-1(v-if="r.leg === 1", @click="closeShortage(r)") Chốt chênh lệch
               template(v-if="r.leg === 1 && r.xeca_request_id")
-                button.btn.btn-sm.btn-success.mr-1(v-if="!(r.shipped_report_no > 0)", @click="shipOut(r)", :disabled="busy",
+                button.btn.btn-sm.btn-success.mr-1(v-if="!reported(r)", @click="shipOut(r)", :disabled="busy",
                   title="Xuất phiếu chuyển kho theo FEFO trên kho tổng, báo XECA — trước khi tài xế XECA nhận hàng") Xuất kho XECA
                 template(v-else)
                   button.btn.btn-sm.btn-brand.mr-1(@click="printTokhai(r)", title="XECA cấp số và trả bản in 02 liên") In tờ khai
@@ -112,6 +112,10 @@ block script
           if (!reason) return;
           vm.call('wh.inventory', 'close_shortage', [r.inventory, [], reason]).then(function(x){ toastr.success('Đã chốt ' + x.closed + ' dòng'); vm.load(); })
             .catch(function(e){ toastr.error(e.message); });
+        },
+        // Lần báo không có dòng (XECA từ chối) coi như chưa xuất: hiện lại nút "Xuất kho XECA" để lập lại báo.
+        reported: function(r){
+          return r.shipped_report_no > 0 && (r.shipped_lines || []).length > 0;
         },
         shipOut: function(r){
           var vm = this;

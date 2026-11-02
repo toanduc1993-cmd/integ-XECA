@@ -135,12 +135,44 @@ describe('Xuất kho XECA (b7, SPEC-ycbs01 T8) — FEFO trên cả kho, tách th
     });
 
     it('should refuse when already reported (điều chỉnh qua "Nhập lại phần chênh") or not sent to XECA', async () => {
-        const db = fakeDb({link: Object.assign(baseLink(), {shipped_report_no: 1}), lines: []});
+        const db = fakeDb({link: Object.assign(baseLink(), {shipped_report_no: 1,
+            shipped_lines: [{source_line_id: '11', lot: 'A', expired_date: null, qty: 10}]}), lines: []});
         await assert.rejects(shipOut(db, {}, 5, enqueue(db)), e => e.code === 'ALREADY_SHIPPED');
         const db2 = fakeDb({link: Object.assign(baseLink(), {xeca_request_id: null}), lines: []});
         await assert.rejects(shipOut(db2, {}, 5, enqueue(db2)), e => e.code === 'NOT_SENT');
         const db3 = fakeDb({link: Object.assign(baseLink(), {leg: 2}), lines: []});
         await assert.rejects(shipOut(db3, {}, 5, enqueue(db3)), e => e.code === 'LEG');
+    });
+
+    // Lỗi LAB 02/11/2026 (KV1-261102-00042): dòng gốc tự trỏ org_line_id = chính nó -> báo 0 dòng, XECA từ chối, không in được tờ khai.
+    it('should báo đủ dòng khi dòng gốc tự trỏ org_line_id = chính nó', async () => {
+        const state = {link: baseLink(), lines: [
+            {id: 11, inventory: 9, product: 501, status: LINE_STATUS.NEW, unit: 3, quantity: 10, qty_base: 10, org_line_id: 11},
+        ], stock: {501: [lot(901, 40, 100)]}, batches: {40: {batch_id: 'A', expired_date: '2027-01-01'}}};
+        const db = fakeDb(state);
+        const r = await shipOut(db, {}, 5, enqueue(db));
+        assert.deepEqual(r.lines, [{source_line_id: '11', lot: 'A', expired_date: '2027-01-01', qty: 10}]);
+        assert.deepEqual(state.link.shipped_lines, r.lines);
+    });
+
+    it('should lập lại báo lần 1 từ dòng đã xuất khi lần báo trước không có dòng, không xuất thêm', async () => {
+        const state = {link: Object.assign(baseLink(), {shipped_report_no: 1, shipped_lines: []}), lines: [
+            {id: 11, inventory: 9, product: 501, status: LINE_STATUS.SHIPPED, unit: 3, quantity: 10, qty_base: 10, org_line_id: 11,
+                batch_id: 'A', expired_date: '2027-01-01'},
+        ], stock: {}};
+        const db = fakeDb(state);
+        const r = await shipOut(db, {}, 5, enqueue(db));
+        assert.equal(db.shipped.length, 0);
+        assert.deepEqual(r.lines.map(l => [l.source_line_id, l.lot, l.qty]), [['11', 'A', 10]]);
+        assert.deepEqual(db.jobs, [{kind: 'stock_shipped', tp_order: 5, report_no: 1}]);
+    });
+
+    it('should KHÔNG báo XECA khi phiếu không có dòng đã xuất', async () => {
+        const db = fakeDb({link: baseLink(), lines: [
+            {id: 11, inventory: 9, product: 501, status: LINE_STATUS.CANCELED, unit: 3, quantity: 10, qty_base: 10},
+        ], stock: {}});
+        await assert.rejects(shipOut(db, {}, 5, enqueue(db)), e => e.code === 'NO_LINES');
+        assert.equal(db.jobs.length, 0);
     });
 });
 
