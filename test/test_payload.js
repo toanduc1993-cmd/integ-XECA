@@ -152,3 +152,15 @@ describe('XECA payload — YCBS-01 (SPEC-ycbs01 §11.2 L1)', () => {
         assert.deepEqual(u.payload.lines, [{source_line_id: '11', old_lot: '', lot: 'A', expired_date: '2027-01-01'}]);
     });
 });
+
+describe('dropContact (chặng 2 — người nhận tại bưu điện cho phiếu PX)', () => {
+    const {dropContact} = require('../lib/payload');
+    // Lỗi LAB 03/11/2026 (KV2-261103-00044): Lilog không gửi contact -> XECA chặn in PX "Thiếu người nhận / số điện thoại".
+    it('should join receiver name and phone from the order', () => {
+        assert.equal(dropContact({receiver_name: ' Chị Lan ', receiver_phone: '0912345678'}), 'Chị Lan · 0912345678');
+        assert.equal(dropContact({receiver_name: 'Chị Lan'}), 'Chị Lan');
+    });
+    it('should return undefined when the order has no receiver', () => {
+        assert.equal(dropContact({receiver_name: '', receiver_phone: null}), undefined);
+    });
+});
