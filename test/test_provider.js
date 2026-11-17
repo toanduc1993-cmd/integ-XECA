@@ -24,9 +24,9 @@ describe('Provider xeca-khovan', () => {
         await assert.rejects(p.ingest(ENV), e => e.code === 'LOCKED' && e.retryable === false && e.details[0] === 'đã nhận hàng');
     });
 
-    it('should stop retrying when XECA answers Access denied (missing kv_integration)', async () => {
+    it('should stop retrying when XECA answers Access denied (missing kv_b01_ingest)', async () => {
         const p = new Provider(Object.assign({_http: http({status: 200, data: {data: null, error: {code: 'EXECUTE_ERROR', message: 'Access denied!'}}})}, conf));
-        await assert.rejects(p.ingest(ENV), e => e.code === 'FORBIDDEN' && e.retryable === false && /kv_integration/.test(e.details[0]));
+        await assert.rejects(p.ingest(ENV), e => e.code === 'FORBIDDEN' && e.retryable === false && /kv_b01_ingest/.test(e.details[0]) && /XECA - Lilog BTCOM/.test(e.details[0]));
     });
 
     it('should keep 5xx retryable and 401 non-retryable', async () => {
@@ -54,5 +54,83 @@ describe('Push — chọn sự kiện theo trạng thái vận đơn', () => {
         assert.equal(push.eventFor(99, null), null);
         assert.equal(push.eventFor(99, {xeca_request_id: 'x'}), 'transport_request.cancelled');
         assert.equal(push.eventFor(30, {xeca_request_id: 'x'}), null);
+    });
+});
+
+describe('Provider xeca-khovan — YCBS-01', () => {
+    it('should call kv.request/tokhai with a 30 s timeout and return the file', async () => {
+        const h = http({status: 200, data: {data: {no: 'TK-KV1-1', status: 'issued', file: {base64: 'JVBE', sha256: 'x'}}}});
+        const p = new Provider(Object.assign({_http: h}, conf));
+        const r = await p.tokhai({source_id: '5', printed_by: 'thukho'});
+        assert.equal(r.no, 'TK-KV1-1');
+        assert.equal(h.calls[0].url, 'https://xeca.test/api/v2/kv.request/tokhai');
+        assert.deepEqual(h.calls[0].body, [{source_system: 'lilog-btcom', source_id: '5', printed_by: 'thukho'}]);
+        assert.equal(h.calls[0].opts.timeout, 30000);
+    });
+
+    it('should treat CONFLICT and WAITING_SOURCE as business errors', async () => {
+        for (const code of ['CONFLICT', 'WAITING_SOURCE']){
+            const p = new Provider(Object.assign({_http: http({status: 200, data: {data: null, error: {message: code, details: ['x']}}})}, conf));
+            await assert.rejects(p.ingest(ENV), e => e.code === code && e.retryable === false);
+        }
+    });
+});
+
+describe('Push — báo xuất kho / sửa lô (L3, L4)', () => {
+    function db(link){
+        const calls = [];
+        return {calls, pool: {query: async (sql, params) => {
+            calls.push({sql: sql.trim(), params});
+            if (sql.includes('FROM xeca_link')) return {rowCount: 1, rows: [link]};
+            if (sql.includes('FROM tp_order')) return {rowCount: 1, rows: [{id: 5, code: 'TO.5'}]};
+            if (sql.includes('FROM wh_inventory')) return {rowCount: 1, rows: [{id: 9, code: 'TRF.9'}]};
+            return {rowCount: 0, rows: []};
+        }}};
+    }
+    const link = {tp_order: 5, inventory: 9, leg: 1, xeca_request_id: 'r1', shipped_report_no: 2,
+        shipped_lines: [{source_line_id: '11', lot: 'A', expired_date: '2027-01-01', qty: 7}], last_shipped_at: '2026-10-28T01:00:00Z'};
+
+    it('should send the latest report stored on the link', async () => {
+        const sent = [];
+        const d = db(link);
+        const r = await push.run(d, {kind: 'stock_shipped', tp_order: 5, report_no: 1}, {provider: {ingest: async e => { sent.push(e); return {status: 'hn_accepted'}; }}});
+        assert.equal(r.sent, 'transport_request.stock_shipped');
+        assert.equal(sent[0].payload.report_no, 2, 'job cũ vẫn gửi lần báo mới nhất');
+        assert.deepEqual(sent[0].payload.lines, [{source_line_id: '11', lot: 'A', expired_date: '2027-01-01', qty: 7}]);
+    });
+
+    it('should record a business refusal without retrying', async () => {
+        const d = db(link);
+        const err = Object.assign(new Error('LOCKED'), {code: 'LOCKED', details: ['đã nhận hàng'], retryable: false});
+        const r = await push.run(d, {kind: 'lot_updated', tp_order: 5, lines: []}, {provider: {ingest: async () => { throw err; }}});
+        assert.deepEqual(r, {failed: 'LOCKED'});
+        const saved = d.calls.find(c => c.sql.startsWith('INSERT INTO xeca_link'));
+        assert.match(saved.params[1], /^SỬA LÔ: LOCKED \| đã nhận hàng/);
+    });
+
+    it('should throw network errors so Bull retries', async () => {
+        const d = db(link);
+        await assert.rejects(push.run(d, {kind: 'stock_shipped', tp_order: 5}, {provider: {ingest: async () => { throw new Error('XECA HTTP 502'); }}}),
+            /502/);
+    });
+});
+
+describe('Provider xeca-khovan — nút Test (SPEC-ycbs01 §13)', () => {
+    const tester = (health, meResp) => ({calls: [],
+        async get(url){ this.calls.push({url}); return {status: health, data: 'ok'}; },
+        async post(url, body){ this.calls.push({url, body}); return meResp; }});
+
+    it('should log in as the service account and check kv_b01_ingest', async () => {
+        const h = tester(200, {status: 200, data: {data: {username: 'lilog', can_ingest: true}}});
+        const r = await new Provider(Object.assign({_http: h}, conf)).test();
+        assert.match(r.message, /^Ok — đăng nhập XECA bằng lilog/);
+        assert.deepEqual(h.calls[1], {url: 'https://xeca.test/api/v2/kv.request/me', body: []});
+    });
+
+    it('should fail when the password is wrong or the permission is missing', async () => {
+        await assert.rejects(new Provider(Object.assign({_http: tester(200, {status: 401, data: {}})}, conf)).test(), /tài khoản dịch vụ lỗi: UNAUTHORIZED/);
+        await assert.rejects(new Provider(Object.assign({_http: tester(200, {status: 200, data: {data: {username: 'lilog', can_ingest: false}}})}, conf)).test(),
+            /chưa có quyền "kv_b01_ingest"/);
+        await assert.rejects(new Provider(Object.assign({_http: tester(502)}, conf)).test(), /HTTP 502/);
     });
 });
