@@ -31,7 +31,7 @@ block main
             el-option(v-for="h in opts.hubs", :key="h.id", :value="h.id", :label="h.partner + ' · ' + h.name")
         .col-md-3.form-group(v-if="form.leg === 2")
           label Điểm VNPOST (lọc)
-          el-select(v-model="form.customer", filterable, clearable, placeholder="Tất cả", style="width:100%", @change="loadOuts")
+          el-select(v-model="form.customer", filterable, remote, clearable, :remote-method="searchCustomers", no-data-text="Không tìm thấy khách hàng", placeholder="Tất cả — gõ mã hoặc tên", style="width:100%", @change="loadOuts")
             el-option(v-for="c in opts.customers", :key="c.id", :value="c.id", :label="c.code + ' · ' + c.name")
         .col-md-3.form-group
           label Ngày mong muốn
@@ -173,7 +173,7 @@ block script
           receiver_name: '', receiver_phone: '', notes: '', group_code: '', inventory: null,
           hub_receiver: {name: '', phone: '', time: '', note: ''}},
         outs: [], outFilter: {q: '', date: ''},
-        lines: [], errors: [], result: null, busy: false, clientRef: uuid(), seq: 0
+        lines: [], errors: [], result: null, busy: false, clientRef: uuid(), seq: 0, customerSeq: 0
       },
       computed: {
         // Nơi người nhận đứng: chặng 1 = kho trung chuyển đến, chặng 2 = điểm VNPOST nhận.
@@ -197,6 +197,15 @@ block script
           if (vm.form.leg !== 2 || !vm.form.hub) return;
           vm.call('request_outs', [{hub: vm.form.hub, customer: vm.form.customer || undefined, q: vm.outFilter.q || undefined,
             date: vm.outFilter.date || undefined}]).then(function(r){ vm.outs = r; }).catch(function(e){ toastr.error(e.message); });
+        },
+        searchCustomers: function(text){
+          var vm = this, seq = ++vm.customerSeq;
+          vm.call('request_customers', [{q: text}]).then(function(rows){
+            if (seq !== vm.customerSeq) return; // kết quả của từ khoá cũ
+            var cur = vm.opts.customers.find(function(c){ return c.id === vm.form.customer; });
+            var keep = cur && !rows.some(function(c){ return c.id === cur.id; });
+            vm.opts.customers = keep ? [cur].concat(rows) : rows;
+          }).catch(function(e){ toastr.error(e.message); });
         },
         loadOptions: function(){
           var vm = this;

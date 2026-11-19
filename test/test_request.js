@@ -272,3 +272,41 @@ describe('Tạo lệnh giao XECA từ phiếu OUT có sẵn (b14, YCBS-01 §5.6)
         assert.ok(!calls.some(c => c.sql === 'BEGIN'));
     });
 });
+
+describe('Điểm nhận chặng 2 — không yêu cầu pos_type vnpost', () => {
+    const POINT = 'SELECT c.id, c.name, c.contact_number';
+    const hasPosType = calls => calls.some(c => /pos_type/.test(c.sql));
+
+    it('should find a customer that has no rt_customer_ext row, exact code first', async () => {
+        const {model, calls} = fakeModel({routes: [['SELECT c.id, c.name, COALESCE', [{id: 447, name: 'BĐH Thanh Chương', code: '004757'}]]]});
+        assert.deepEqual(await C.searchCustomers(model, {q: ' 004757 '}), [{id: 447, name: 'BĐH Thanh Chương', code: '004757'}]);
+        assert.match(calls[0].sql, /LEFT JOIN rt_customer_ext/);
+        assert.match(calls[0].sql, /LIMIT 25/);
+        assert.deepEqual(calls[0].params, ['004757', '%004757%']);
+        assert.ok(!hasPosType(calls));
+    });
+
+    it('should escape LIKE wildcards in the keyword', async () => {
+        const {model, calls} = fakeModel();
+        await C.searchCustomers(model, {q: '50%_a'});
+        assert.equal(calls[0].params[1], '%50\\%\\_a%');
+    });
+
+    it('should list OUT slips without filtering the buyer by point type', async () => {
+        const {model, calls} = fakeModel({routes: CONFIG_ROUTES});
+        model.db.getModel = () => ({mine: async () => [{id: 20}]});
+        await C.listOuts(model, {hub: HUB});
+        const sql = calls.find(c => c.sql.startsWith('SELECT i.id, i.code')).sql;
+        assert.match(sql, /LEFT JOIN rt_customer_ext/);
+        assert.doesNotMatch(sql, /pos_type/);
+    });
+
+    it('should look up the leg 2 receiver by id without a point type and reject an unknown one', async () => {
+        const ok = fakeModel({routes: [[POINT, []]].concat(CONFIG_ROUTES)});
+        await assert.rejects(C.createRequest(ok.model, base({leg: 2, source: undefined, customer: 447, lines: [{product: 51842, unit: 124, quantity: 1, lots: [{source_line: 5001, qty: 1}]}]})),
+            e => /không tồn tại hoặc đã ngừng hoạt động/.test(e.message));
+        const lookup = ok.calls.find(c => c.sql.startsWith('SELECT c.id, c.name'));
+        assert.deepEqual(lookup.params, [447]);
+        assert.ok(!hasPosType(ok.calls));
+    });
+});

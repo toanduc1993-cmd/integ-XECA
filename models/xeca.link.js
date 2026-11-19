@@ -36,7 +36,7 @@ class XecaLink extends Model {
     permissions(){
         return {
             read: auth.VIEW.id, resend: auth.MANAGE.id,
-            request_options: auth.CREATE.id, request_stock: auth.CREATE.id,
+            request_options: auth.CREATE.id, request_customers: auth.CREATE.id, request_stock: auth.CREATE.id,
             create_request: auth.CREATE.id, continue_request: auth.CREATE.id,
             request_outs: auth.CREATE.id, create_from_out: auth.CREATE.id,
             ship_out: auth.SHIP.id, return_diff: auth.SHIP.id, send_lot_update: auth.SHIP.id, print_tokhai: auth.SHIP.id,
@@ -55,6 +55,11 @@ class XecaLink extends Model {
     /** Dữ liệu cho form tạo yêu cầu theo chặng (1 | 2). */
     async request_options(leg){
         return request.formOptions(this, leg);
+    }
+
+    /** Tìm khách hàng nhận chặng 2 theo mã / tên: {q?}. */
+    async request_customers(args){
+        return request.searchCustomers(this, args || {});
     }
 
     /** Đơn vị + tồn theo lô (+ gợi ý FEFO) của 1 sản phẩm: {owner, warehouse, product, quantity?}. */
