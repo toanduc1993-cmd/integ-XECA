@@ -233,9 +233,9 @@ describe('Tạo lệnh giao XECA từ phiếu OUT có sẵn (b14, YCBS-01 §5.6)
         ['SELECT c.id, c.name, c.contact_number', [{id: 9, name: 'BĐ Ba Đình', address: 301, external_code: 'BD01'}]],
         ['SELECT l.id, l.product, l.unit', [{id: 31, product: 501, unit: 124, quantity: 6, qty_base: 6, status: 1, product_code: 'SP1', name: 'Sp', code: 'SP1'}]],
         ['SELECT l.id, l.location', [{id: 5001, location: 1, qty_instock: 50, expired_date: '2027-01-01'}]],
-        ['SELECT id, meta FROM wh_inventory', [{id: 900, meta: null}]],
+        ['SELECT id, meta, source, owner FROM wh_inventory', [{id: 900, meta: null, source: 173, owner: 20}]],
         ['SELECT hold_plan FROM xeca_link', [{hold_plan: [{loc_from: 1, allocated: [{id: 5001, qty_select: 6}]}]}]],
-        ['SELECT id, unit, quantity, status FROM wh_inventory_line', [{id: 31, unit: 124, quantity: 6, status: 1}]],
+        ['SELECT l.id, l.unit', [{id: 31, unit: 124, quantity: 6, qty_base: 6, status: 1, product: 501, product_code: 'SP1'}]],
         ['SELECT status FROM tp_order', [{status: 1}]],
     ].concat(CONFIG_ROUTES);
     const input = {inventory: 900, planned_date: '2026-10-29', client_ref: OUT_REF};
@@ -308,5 +308,67 @@ describe('Điểm nhận chặng 2 — không yêu cầu pos_type vnpost', () =>
         const lookup = ok.calls.find(c => c.sql.startsWith('SELECT c.id, c.name'));
         assert.deepEqual(lookup.params, [447]);
         assert.ok(!hasPosType(ok.calls));
+    });
+});
+
+describe('Thử lại giữ lô chặng 2 — kiểm lại kế hoạch (D-C, 19/11/2026)', () => {
+    const lot = (id, location, qty, exp) => ({id, location, qty_instock: qty, expired_date: exp});
+    const line = (id, over = {}) => Object.assign({id, product: 501, product_code: 'SP1', qty_base: 6, status: 1}, over);
+    const plan = [{loc_from: 10, allocated: [{id: 2, qty_select: 6}]}];
+
+    it('should keep the chosen lots when they still have enough stock at the planned location', () => {
+        const stock = new Map([[501, [lot(1, 10, 100, '2026-12-01'), lot(2, 10, 6, '2027-01-01')]]]);
+        const r = R.refreshHoldPlan([line(31)], plan, stock);
+        assert.equal(r.replanned, false);
+        assert.equal(r.plan, plan);
+    });
+
+    it('should re-plan FEFO when a planned lot was taken by another slip (was: "Không thể xuất vượt giới hạn")', () => {
+        const stock = new Map([[501, [lot(2, 10, 4, '2027-01-01'), lot(3, 10, 20, '2027-02-01')]]]);
+        const r = R.refreshHoldPlan([line(31)], plan, stock);
+        assert.equal(r.replanned, true);
+        assert.deepEqual(r.plan, [{loc_from: 10, allocated: [{id: 2, qty_select: 4}, {id: 3, qty_select: 2}]}]);
+        assert.equal(stock.get(501)[0].qty_instock, 4, 'không sửa tồn của người gọi');
+    });
+
+    it('should re-plan when a planned lot is gone or two lines over-use the same lot', () => {
+        const gone = new Map([[501, [lot(3, 11, 20, '2027-02-01')]]]);
+        assert.deepEqual(R.refreshHoldPlan([line(31)], plan, gone).plan, [{loc_from: 11, allocated: [{id: 3, qty_select: 6}]}]);
+        const shared = new Map([[501, [lot(2, 10, 8, '2027-01-01'), lot(3, 10, 8, '2027-02-01')]]]);
+        const r = R.refreshHoldPlan([line(31), line(32)], [plan[0], plan[0]], shared);
+        assert.equal(r.replanned, true);
+        assert.deepEqual(r.plan[1].allocated, [{id: 2, qty_select: 2}, {id: 3, qty_select: 4}]);
+    });
+
+    it('should report the shortage per product when current stock is not enough', () => {
+        const stock = new Map([[501, [lot(2, 10, 1, '2027-01-01')]]]);
+        assert.throws(() => R.refreshHoldPlan([line(31)], plan, stock),
+            e => e instanceof R.RequestError && /SP1: cần 6, tồn khả dụng có hạn dùng 1 — thiếu 5/.test(e.details[0]));
+    });
+
+    it('should ignore lines already held (only NEW lines are checked and re-planned)', () => {
+        const r = R.refreshHoldPlan([line(31, {status: 2})], plan, new Map());
+        assert.deepEqual(r, {plan, replanned: false});
+    });
+
+    it('should save the new plan and hold the fresh lots on "Thử lại"', async () => {
+        const held = [];
+        let readied = null;
+        const routes = [
+            ['SELECT o.id, o.status, o.owner, c.provider', [{id: 700, status: 1, owner: 20, provider: 'xeca'}]],
+            ['SELECT DISTINCT l.inventory', [{inventory: 900}]],
+            ['SELECT id, meta, source, owner FROM wh_inventory', [{id: 900, meta: null, source: 173, owner: 20}]],
+            ['SELECT hold_plan FROM xeca_link', [{hold_plan: plan}]],
+            ['SELECT l.id, l.unit', [{id: 31, unit: 124, quantity: 6, qty_base: 6, status: 1, product: 501, product_code: 'SP1'}]],
+            ['SELECT l.id, l.location', [lot(3, 10, 20, '2027-02-01')]],
+            ['SELECT status FROM tp_order', [{status: 1}]],
+        ];
+        const {model, calls} = fakeModel({routes, hold: async (id, lines) => held.push(...lines), ready: async id => { readied = id; }});
+        const r = await C.continueRequest(model, 700);
+        assert.deepEqual(r, {tp_order: 700, status: 'ready'});
+        const saved = calls.find(c => c.sql.startsWith('UPDATE xeca_link SET hold_plan'));
+        assert.deepEqual(JSON.parse(saved.params[1]), [{loc_from: 10, allocated: [{id: 3, qty_select: 6}]}]);
+        assert.deepEqual(held.map(h => h._allocated), [[{id: 3, qty_select: 6}]]);
+        assert.equal(readied, 700);
     });
 });
