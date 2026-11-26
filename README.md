@@ -49,6 +49,22 @@ Module là một gói npm riêng (SPEC-integ-xeca-tach-goi trong repo `xeca-khov
 3. Tag `vX.Y.Z-rc.N` → báo Maintainer Lilog → lên LAB (`btnet-core.lab.liberico.com.vn`), kiểm `GET /version` → `modules["integ-xeca"]`.
 4. Đạt trên LAB → tag `vX.Y.Z` cùng commit → Maintainer Lilog đưa lên prod.
 
+## Chạy thử ở máy (không cần mã nguồn Lilog)
+
+Dùng mã nguồn `xeca-khovan` chạy thêm một tiến trình **giả lập Lilog BTCOM** nạp gói này, nối HTTP hai chiều với XECA chạy ở máy. Hướng dẫn từng bước: `xeca-khovan/docs/xeca/HUONG_DAN_TEST_INTEG_XECA.md`.
+
+```bash
+# trong xeca-khovan, gói clone vào packages/integ-xeca
+scripts/lilog-sim.sh link && scripts/lilog-sim.sh check
+scripts/lilog-sim.sh init-db && scripts/lilog-sim.sh seed
+scripts/lilog-sim.sh setup-xeca --hn HN --sn-code SN --sn-location SN-01 --partner 'Sao Nghệ' --apply
+scripts/lilog-sim.sh connect demo.lilog '<mật khẩu>'
+scripts/lilog-sim.sh start          # + SA_CONFIG=xeca-test node app.js ở terminal khác
+scripts/lilog-sim.sh smoke
+```
+
+Test đạt ở máy **chưa phải nghiệm thu**: bản `-rc` phải đạt trên LAB (Lilog thật).
+
 ## Cài đặt
 
 ### Cách nhanh — script
