@@ -26,7 +26,28 @@ Tài liệu gốc (repo `xeca-khovan`):
 | `lib/ship-out.js` (YCBS-01, SPEC-ycbs01 T8) | Chặng 1, b7 — thủ kho kho tổng trên màn *Vận đơn gửi XECA*, quyền `integ_xeca_ship`: **Xuất kho XECA** (FEFO trên cả kho, tách theo vị trí — `pick-plan.js`; báo XECA `stock_shipped`), **In tờ khai** (XECA cấp số, trả PDF 02 liên — `provider.tokhai`), **Nhập lại phần chênh** (phiếu nhập trả về kho tổng, giữ lô/HSD, nhập ngay; báo lần n+1), **Gửi lại lô / HSD** (`lot_updated`). Sự kiện `picked_up` chỉ còn đưa vận đơn tới PICKED; `stocked_in` nhập theo lô gốc |
 | b14 từ phiếu OUT có sẵn (`create_from_out`) | Chặng 2: chọn một phiếu xuất kho tại kho trung chuyển (người mua là khách hàng bất kỳ đang hoạt động, không yêu cầu loại điểm VNPOST), chỉ nhập ngày giao + ghi chú. Giữ lô FEFO, bỏ lô thiếu HSD, một vị trí; thiếu tồn thì chặn. Một lệnh giao mở cho mỗi phiếu. Payload thêm `v4_order_code`, `unit_price`, `pack_size` (`items_per_box`), `unit_weight` |
 | `GET /integ/xeca/:provider/stock?warehouse=<mã kho>` | XECA tra tồn kho trung chuyển theo lô (Bearer = `webhookToken`, chỉ kho đang là hub) — `lib/hub-stock.js` |
-| `wh.inventory.close_shortage()` (module warehouse) | Chốt phần đã xuất mà kho đích không nhận là hao hụt (quyền `wh_inv_close_shortage`) |
+| `wh.inventory.close_shortage()` (module warehouse, **nằm trong Lilog, ngoài gói**) | Chốt phần đã xuất mà kho đích không nhận là hao hụt (quyền `wh_inv_close_shortage`) |
+
+## Gói `@liberico-ai/integ-xeca`
+
+Module là một gói npm riêng (SPEC-integ-xeca-tach-goi trong repo `xeca-khovan`). Team XECA phát triển trên repo của gói; Lilog chép mã nguồn đúng một tag vào `packages/integ-xeca/` (file `SOURCE` ghi tag + commit) và nạp qua mục `'@liberico-ai/integ-xeca'` trong `config.modules`.
+
+**Gói chỉ chạy bên trong một host Lilog** (Lilog thật, hoặc `xeca-khovan` chạy chế độ giả lập Lilog):
+- `template-core` và các thư viện (`ajv`, `argon2`, `axios`, `express-rate-limit`, `moment`, `pg`, `yargs`) là **`peerDependencies`**: host cung cấp, gói không cài bản riêng. Hai bản `template-core` thì model, quyền, provider đăng ký nhầm chỗ.
+- **Không `require` ra ngoài gói** (`../transport`, `../../warehouse/auth`, `../../../config`). Module khác lấy qua registry của lõi, **lúc chạy** (không lúc require file — script CLI require gói mà không nạp registry):
+  ```js
+  const core = require('template-core');
+  core.modules.get('transport').permissions.CREATE_ORDER
+  ```
+- Tên gói `@liberico-ai/<id>` phải khớp `id: 'integ-xeca'` trong `index.js` (lõi kiểm lúc boot): tên view `integ-xeca:…`, quyền `integ_xeca_*` theo id.
+- **Bảng mới / đổi bảng:** migration đặt trong `migrations/` của gói, tên theo quy tắc Lilog (tiền tố thời điểm tạo ms, kebab-case), chỉ DDL, idempotent (`IF NOT EXISTS`), **không vá dữ liệu**. Script cập nhật của Lilog chép sang `migrations/` của Lilog. Cần code của gói thì `require('@liberico-ai/integ-xeca/lib/…')`.
+- **Ngoài gói (thuộc Lilog):** `wh.inventory.close_shortage` + quyền `wh_inv_close_shortage`, sửa `o_cancel` (warehouse); `transport/providers/xeca.js`, `tp.order.wh.permissions()`, phần XECA trong `tp.dispatch`/`tp.order`. Cần đổi ở đó → gửi yêu cầu đội Lilog.
+
+**Phát hành một phiên bản:**
+1. Tăng `version` trong `package.json` (semver; **major** khi đổi payload, sự kiện, cấu hình provider, hoặc cần Lilog sửa ngoài gói). Ghi `CHANGELOG.md` (nêu rõ migration mới, cấu hình mới).
+2. Sửa code đổi hành vi người dùng → cập nhật `HDSD_Lilog_BTCOM_Module_XECA` cùng phiên bản.
+3. Tag `vX.Y.Z-rc.N` → báo Maintainer Lilog → lên LAB (`btnet-core.lab.liberico.com.vn`), kiểm `GET /version` → `modules["integ-xeca"]`.
+4. Đạt trên LAB → tag `vX.Y.Z` cùng commit → Maintainer Lilog đưa lên prod.
 
 ## Cài đặt
 
@@ -41,13 +62,13 @@ Sau bước 1–2 bên dưới (bật module, chạy migration), script `scripts
 
 Thêm hub mới trên màn *Kho trung chuyển* (hoặc thêm kho nguồn) thì **chạy lại script** để gán `svc-xeca` vào kho đó.
 
-Script mặc định **chạy thử**; phải có `--apply` mới ghi. Toàn bộ nằm trong 1 transaction. Chạy lại nhiều lần không sinh dữ liệu trùng.
+Chạy từ **thư mục gốc Lilog** (config đọc từ `./config`, đổi bằng `--config`). Script mặc định **chạy thử**; phải có `--apply` mới ghi. Toàn bộ nằm trong 1 transaction. Chạy lại nhiều lần không sinh dữ liệu trùng.
 
 ```bash
-node modules/integ-xeca/scripts/setup-xeca.js --hn <mã kho tổng HN> --ops-role "<role vận hành BTCOM>"          # xem trước
-node modules/integ-xeca/scripts/setup-xeca.js --hn <mã kho tổng HN> --ops-role "<role vận hành BTCOM>" --apply
+node node_modules/@liberico-ai/integ-xeca/scripts/setup-xeca.js --hn <mã kho tổng HN> --ops-role "<role vận hành BTCOM>"          # xem trước
+node node_modules/@liberico-ai/integ-xeca/scripts/setup-xeca.js --hn <mã kho tổng HN> --ops-role "<role vận hành BTCOM>" --apply
 # thêm hub của đối tác khác; --hn lặp lại được cho nhiều kho nguồn
-node modules/integ-xeca/scripts/setup-xeca.js --hn HN --hn HCM --sn-code XECA_VM --sn-location XECA_VM-01 --partner "Văn Minh" --apply
+node node_modules/@liberico-ai/integ-xeca/scripts/setup-xeca.js --hn HN --hn HCM --sn-code XECA_VM --sn-location XECA_VM-01 --partner "Văn Minh" --apply
 ```
 
 - **Tham số khác:** `--sn-code` (mặc định `XECA_SN`), `--sn-name` (mặc định `Xeca - Kho trung chuyển`), `--sn-location` (mặc định `XECA_SN-01`; mã vị trí là duy nhất toàn hệ thống), `--partner` (mặc định `Sao Nghệ`; chỉ dùng khi tạo hub mới — hub đã có mà khác đối tác thì script cảnh báo, không sửa), `--storer` (mặc định `BTCOM`), `--svc-user`, `--svc-role`, `--provider-id` (bỏ trống thì giữ provider đang ghi trong setting nếu có thật, không thì `xeca-khovan`), `--reset-password`.
@@ -57,7 +78,7 @@ node modules/integ-xeca/scripts/setup-xeca.js --hn HN --hn HCM --sn-code XECA_VM
 
 ### Từng bước (làm tay)
 
-1. Thêm `'integ-xeca'` vào `config.modules`, sau `transport`, trước `nofrontend`.
+1. Thêm `'@liberico-ai/integ-xeca'` vào `config.modules`, sau `transport`, trước `nofrontend`. Gói phải đã cài (`npm install`; Lilog khai `file:packages/integ-xeca`).
 2. Tạo bảng: chạy `npm run migrate` (migration `1793100000001_integ-xeca`, `1793100000002_integ-xeca-hub`, `1793100000003_integ-xeca-ycbs01`), **hoặc** `node scripts/setup.js db --sync --module integ-xeca`. Cách thứ hai dùng khi DB chưa theo kịp các migration upstream; model tự tạo đủ index trong `sync()`/`init()`, nên chạy migration sau đó cũng không tạo trùng.
 3. **Kho trung chuyển** (ADR XK-0006, mỗi đối tác một hoặc nhiều kho — vd Sao Nghệ, Văn Minh): tạo kho có địa chỉ + toạ độ và **1 vị trí nhận** (ví dụ `SN-01`), rồi thêm dòng ở *Vận chuyển → XECA → Kho trung chuyển* (kho, vị trí nhận, tên đối tác). Không còn setting `sn_warehouse` / `sn_location`; chưa có hub thì không tạo được yêu cầu XECA.
 4. **Đơn vị vận chuyển:** tạo `tp.carrier` với provider **XECA Kho vận** (`xeca`).
@@ -100,7 +121,7 @@ Chưa có carrier `xeca` hoặc provider thì không có luồng nào chạy. Li
 
 ## Kiểm thử
 
-- **Unit:** `node --test modules/integ-xeca/test/`. Gồm payload, provider, chọn sự kiện, handler (trùng, thứ tự, tách lô, xuất lệch).
+- **Unit:** trong host Lilog: `node --test packages/integ-xeca/test/*.js` (Node 22 không nhận dạng thư mục). Gồm payload, provider, chọn sự kiện, handler (trùng, thứ tự, tách lô, xuất lệch). Test không boot app: quyền của `transport`/`warehouse` đăng ký giả vào `core.modules` (xem `test/test_request.js`).
 - **Đầu cuối (28/09/2026):** Lilog nhánh này ↔ XECA Kho vận chạy cục bộ, qua API thật của hai hệ.
   - **Chặng 1 — 18/18:**
     - xuất 70/80 tách 2 lô;

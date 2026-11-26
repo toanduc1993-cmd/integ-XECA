@@ -181,4 +181,19 @@ describe('setup-xeca script', () => {
         assert.ok(r.warnings.some(w => /config.modules/.test(w)));
         assert.equal(writes.length, 0);
     });
+
+    it('should accept the module listed as package @liberico-ai/integ-xeca or as integ-xeca', async () => {
+        const client = {query: async () => ({rows: [{t: null, ok: false}]})};
+        for (const entry of ['@liberico-ai/integ-xeca', 'integ-xeca']){
+            const r = await run(client, parseArgs([]), {modules: ['transport', entry]});
+            assert.ok(!r.warnings.some(w => /config.modules/.test(w)), entry);
+        }
+        const r = await run(client, parseArgs([]), {modules: ['@liberico-ai/other']});
+        assert.ok(r.warnings.some(w => /config.modules chưa có '@liberico-ai\/integ-xeca'/.test(w)));
+    });
+
+    it('should read the Lilog config from --config, default ./config', () => {
+        assert.equal(parseArgs([]).config, 'config');
+        assert.equal(parseArgs(['--config', '/srv/lilog/config']).config, '/srv/lilog/config');
+    });
 });

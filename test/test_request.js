@@ -1,7 +1,28 @@
-const {describe, it} = require('node:test');
+const {describe, it, before, after} = require('node:test');
 const assert = require('node:assert/strict');
+const core = require('template-core');
 const R = require('../lib/request');
 const C = require('../lib/create-request');
+
+// create-request lấy quyền của transport/warehouse qua registry của lõi (gói không require module Lilog).
+// Unit test không boot app → đăng ký đúng các mã quyền Lilog đang dùng (modules/transport|warehouse/auth.js).
+const PERMS = {
+    transport: {CREATE_ORDER: {text: 'Tạo vận đơn', id: 'tp_create_torder'}, STATUS_READY: {text: 'Chuẩn bị đơn hàng', id: 'tp_status_20'}},
+    warehouse: {INV_SHIP: {text: 'Xác nhận ship', id: 'wh_inv_ship'}},
+};
+const saved = {};
+function registerPerms(){
+    for (const [name, permissions] of Object.entries(PERMS)) core.modules.register(name, {name, permissions});
+}
+before(() => {
+    for (const name of Object.keys(PERMS)) saved[name] = core.modules.get(name);
+    registerPerms();
+});
+after(() => {
+    for (const name of Object.keys(PERMS)){
+        if (saved[name]) core.modules.register(name, saved[name]);
+    }
+});
 
 const REF = '9b2f6c1e-3d4a-4b5c-8d9e-0f1a2b3c4d5e';
 const HUB = '6f1c2d3e-4a5b-4c6d-8e7f-901234567890';
@@ -152,6 +173,19 @@ describe('Tạo yêu cầu XECA — điều phối', () => {
     it('should reject when the user lacks the transport permissions', async () => {
         const {model} = fakeModel({perms: []});
         await assert.rejects(C.createRequest(model, base()), e => e.code === 'XECA_REQUEST_INVALID');
+    });
+
+    it('should fail clearly when module transport is not loaded (package without Lilog modules)', async () => {
+        const tp = core.modules.get('transport');
+        const all = core.modules.names().map(n => [n, core.modules.get(n)]);
+        core.modules.clear();
+        try {
+            const {model} = fakeModel({});
+            await assert.rejects(C.createRequest(model, base()), e => /cần module "transport"/.test(e.message));
+        } finally {
+            for (const [n, m] of all) core.modules.register(n, m);
+            assert.equal(core.modules.get('transport'), tp);
+        }
     });
 
     it('should reject before writing anything when stock is short', async () => {

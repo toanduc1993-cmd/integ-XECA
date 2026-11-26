@@ -38,6 +38,7 @@ providers.register_file(path.resolve(__dirname, './providers/xeca-khovan'));
 
 const worker = require('./worker');
 root.init = function(app){
+    registerNav();
     root.install(app.db).catch(err => app.logger.error({err: err.message}, 'integ-xeca install failed'));
     worker.listen(app.db);
 };
@@ -85,8 +86,11 @@ root.router.get('/:provider/stock', eventLimit, async function(req, res){
 
 // ─── Màn quản lý (đăng nhập) ────────────────────────────────────────────────────────────
 root.router.use(core.auth.authenticated);
-const modTransport = require('../transport');
+// Màn XECA nằm dưới menu Vận chuyển: lấy nav của module `transport` qua registry của lõi, lúc
+// có request (không require('../transport') — gói không nằm cạnh module Lilog; SPEC-integ-xeca-tach-goi §4.2).
 root.router.use(function(req, res, next){
+    const modTransport = core.modules.get('transport');
+    if (!modTransport) return next(new Error('integ-xeca cần module "transport" trong config.modules'));
     res.locals.moduleNavigations = modTransport.nav.build(req);
     res.locals.moduleName = modTransport.name;
     next();
@@ -121,13 +125,22 @@ rt.get('integ-xeca-tokhai', '/links/:id/tokhai.pdf', async function(req, res, ne
 });
 rt.build(root.router);
 
-modTransport.nav.register([
-    {parent: 'root', id: 'integ-xeca', url: '#', text: 'XECA', p: p.VIEW, children: [
-        {text: 'Tạo yêu cầu XECA', id: 'integ-xeca-request-new', url: 'integ-xeca-request-new', p: p.CREATE},
-        {text: 'Vận đơn gửi XECA', id: 'integ-xeca-links', url: 'integ-xeca-links', p: p.VIEW},
-        {text: 'Đề xuất đổi lô', id: 'integ-xeca-lot-proposals', url: 'integ-xeca-lot-proposals', p: p.VIEW},
-        {text: 'Kho trung chuyển', id: 'integ-xeca-hubs', url: 'integ-xeca-hubs', p: p.MANAGE},
-    ]},
-]);
+/**
+ * Menu Vận chuyển → XECA. Gọi trong init() (chỉ chạy khi app boot qua core/module.js), KHÔNG lúc require
+ * file: script CLI (setup.js db --sync…) require module mà không nạp registry. `transport` đứng trước
+ * integ-xeca trong config.modules nên đã có trong registry khi init() chạy.
+ */
+function registerNav(){
+    const modTransport = core.modules.get('transport');
+    if (!modTransport) throw new Error('integ-xeca cần module "transport" đứng trước nó trong config.modules');
+    modTransport.nav.register([
+        {parent: 'root', id: 'integ-xeca', url: '#', text: 'XECA', p: p.VIEW, children: [
+            {text: 'Tạo yêu cầu XECA', id: 'integ-xeca-request-new', url: 'integ-xeca-request-new', p: p.CREATE},
+            {text: 'Vận đơn gửi XECA', id: 'integ-xeca-links', url: 'integ-xeca-links', p: p.VIEW},
+            {text: 'Đề xuất đổi lô', id: 'integ-xeca-lot-proposals', url: 'integ-xeca-lot-proposals', p: p.VIEW},
+            {text: 'Kho trung chuyển', id: 'integ-xeca-hubs', url: 'integ-xeca-hubs', p: p.MANAGE},
+        ]},
+    ]);
+}
 
 module.exports = root;

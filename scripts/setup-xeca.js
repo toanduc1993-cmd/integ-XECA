@@ -2,7 +2,8 @@
  * Cấu hình phía Lilog BTCOM cho tích hợp XECA Kho vận (bước B trong README module integ-xeca).
  *
  * Việc làm (idempotent — chạy lại không tạo trùng):
- *   1. Kiểm tra: 'integ-xeca' có trong config.modules; migration 1793100000001_integ-xeca đã chạy.
+ *   1. Kiểm tra: '@liberico-ai/integ-xeca' (hoặc 'integ-xeca' khi còn ở modules/) có trong config.modules;
+ *      migration 1793100000001_integ-xeca đã chạy.
  *   2. Kho trung chuyển + 1 vị trí nhận.
  *   3. Đơn vị vận chuyển provider 'xeca'.
  *   4. Tài khoản dịch vụ svc-xeca (KHÔNG admin) + role + chủ hàng; gán role tại mọi kho nguồn (--hn), kho trung chuyển
@@ -21,10 +22,10 @@
  *  - Không đụng dữ liệu nghiệp vụ (phiếu kho, vận đơn, tồn).
  *  - Mọi INSERT tự điền created_at/updated_at: DB cũ có cột NOT NULL mà không có DEFAULT now().
  *
- * CHẠY:
- *   node modules/integ-xeca/scripts/setup-xeca.js --hn HN                         # xem trước
- *   node modules/integ-xeca/scripts/setup-xeca.js --hn HN --ops-role "Vận hành BTCOM" --apply
- *   node modules/integ-xeca/scripts/setup-xeca.js --hn HN --sn-code XECA_VM --sn-location XECA_VM-01 --partner "Văn Minh" --apply
+ * CHẠY (từ thư mục gốc Lilog — config đọc từ ./config, chọn file bằng $SA_CONFIG như app):
+ *   node node_modules/@liberico-ai/integ-xeca/scripts/setup-xeca.js --hn HN                         # xem trước
+ *   node node_modules/@liberico-ai/integ-xeca/scripts/setup-xeca.js --hn HN --ops-role "Vận hành BTCOM" --apply
+ *   node node_modules/@liberico-ai/integ-xeca/scripts/setup-xeca.js --hn HN --sn-code XECA_VM --sn-location XECA_VM-01 --partner "Văn Minh" --apply
  *
  * THAM SỐ:
  *   --hn <mã kho>            Mã kho nguồn, vd kho tổng Hà Nội (bắt buộc, lặp lại được)
@@ -41,13 +42,17 @@
  *                            (vd lab dùng 'xecakv'), không thì 'xeca-khovan'
  *   --reset-password         Xoay mật khẩu ngẫu nhiên mới cho tài khoản dịch vụ
  *   --apply                  Ghi thật
+ *   --config <thư mục|file>  Config của Lilog (mặc định ./config — chạy từ thư mục gốc Lilog)
  */
+const path = require('path');
 const yargs = require('yargs');
+const {matches} = require('template-core/lib/module-path');
 
 const SVC_GRANTS = ['wh_inv_ship', 'wh_inv_receive', 'wh_inv_create', 'wh_view', 'tp_view'];
 const OPS_GRANTS = ['integ_xeca_view', 'integ_xeca_create', 'integ_xeca_manage', 'integ_xeca_lot_approve', 'integ_xeca_ship', 'wh_inv_close_shortage'];
 const MIGRATION = '1793100000001_integ-xeca';
 const MODULE = 'integ-xeca';
+const PACKAGE = '@liberico-ai/integ-xeca';
 const DEFAULT_PROVIDER = 'xeca-khovan';
 // Role trên XECA cho tài khoản Lilog gọi ingest (ADR XK-0009) — chỉ để nhắc trong việc tiếp theo.
 const XECA_INGEST_ROLE = 'XECA - Lilog BTCOM';
@@ -76,6 +81,7 @@ function parseArgs(argv){
         .option('provider-id', {type: 'string'})
         .option('reset-password', {type: 'boolean', default: false})
         .option('apply', {type: 'boolean', default: false})
+        .option('config', {type: 'string', default: 'config'})
         .argv;
     return {
         hn: [...new Set((a.hn || []).map(String).map(s => s.trim()).filter(Boolean))],
@@ -84,6 +90,7 @@ function parseArgs(argv){
         carrierName: a['carrier-name'], svcUser: a['svc-user'], svcRole: a['svc-role'],
         opsRoles: (a['ops-role'] || []).map(String), providerId: a['provider-id'],
         resetPassword: a['reset-password'], apply: a.apply,
+        config: a.config,
     };
 }
 
@@ -104,8 +111,9 @@ async function run(client, opts, env){
 
     // 1. Kiểm tra môi trường
     if (!opts.hn.length) errors.push('Thiếu --hn <mã kho nguồn> (vd kho tổng Hà Nội)');
-    if (!(env.modules || []).includes(MODULE)){
-        warnings.push(`config.modules chưa có '${MODULE}' — thêm sau 'transport', trước 'nofrontend', rồi restart app`);
+    // Mục trong config.modules là '@liberico-ai/integ-xeca' (gói) hoặc 'integ-xeca' (còn ở modules/): so theo tên ngắn.
+    if (!(env.modules || []).some(m => matches(m, MODULE))){
+        warnings.push(`config.modules chưa có '${PACKAGE}' — thêm sau 'transport', trước 'nofrontend', rồi restart app`);
     }
     // Bảng xeca_* có thể tạo bằng migration HOẶC `setup.js db --sync` (model tự tạo đủ index trong
     // sync()/init()). Điều kiện cần: có bảng + có index UNIQUE mà handler đề xuất đổi lô dùng.
@@ -321,7 +329,8 @@ function print(report, apply){
 
 async function main(){
     const opts = parseArgs(process.argv.slice(2));
-    const config = require('../../../config');
+    // Không require('../../../config'): module là gói, không nằm trong cây thư mục của Lilog.
+    const config = require(path.resolve(opts.config));
     const {Pool} = require('pg');
     const argon2 = require('argon2');
     const pool = new Pool(config.database.pg);
