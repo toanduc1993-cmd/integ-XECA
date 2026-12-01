@@ -25,6 +25,11 @@ vào mục này.
   sử vận đơn "XECA: nhập đè người nhận khi tạo lệnh giao" (người nhập, giá trị trước và sau). Hàm mới `xeca.link.preview_out`.
 - Không có migration. Không cần sửa ngoài gói.
 - Kiểm thử: `test/test_drop_check.js`; `test/test_payload.js` không còn phụ thuộc múi giờ của tiến trình (commit riêng).
+- **Bổ sung sau bấm thử lần 2 (01/12/2026):** khi người nhận thiếu / sai, khối "Người nhận tại bưu điện" viền đỏ (chặn) hoặc vàng (cảnh
+  báo), hai ô nhập đè luôn hiện dưới nhãn "Nhập đè cho lệnh này (không sửa danh mục khách hàng)", màn hình tự cuộn tới khối, con trỏ vào ô
+  sai đầu tiên. Câu lỗi chỉ tới chỗ sửa: họ tên / số điện thoại → khối nhập đè hoặc danh mục khách hàng; tên / địa chỉ bưu điện → phiếu
+  hoặc danh mục (không nhập đè được). `preview_out` trả thêm `fields`, `messages`; hàm mới `drop-check.problemList`, `outMessage`.
+  Đường tạo lệnh qua API (`create_request`) giữ câu cũ.
 
 Gói H (YC3-01, mục 4) — vận đơn chờ đối tác xác nhận. Làm trọn trong gói dựa trên `xeca_link`, không thêm trạng thái vào mô-đun Vận chuyển.
 

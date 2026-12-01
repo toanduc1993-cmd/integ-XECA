@@ -133,9 +133,10 @@ describe('Tạo lệnh giao từ phiếu OUT: chặn, cảnh báo, nhập đè (
         assert.equal(f.history.length, 0, 'không nhập đè: không ghi lịch sử');
     });
 
-    it('should refuse to create anything when blocking is on, naming the missing field', async () => {
+    it('should refuse to create anything when blocking is on, naming the missing field and where to fix it', async () => {
         const f = fake({block: true});
-        await assert.rejects(C.createFromOut(f.model, input()), e => /Thiếu Số điện thoại người nhận/.test(e.message));
+        await assert.rejects(C.createFromOut(f.model, input()), e => e.message === 'Thiếu Số điện thoại người nhận. Nhập họ tên và số điện thoại '
+            + 'ở khối «Người nhận tại bưu điện» ngay dưới danh sách phiếu xuất kho (nhập đè cho lệnh này), hoặc sửa danh mục khách hàng.');
         assert.ok(!f.calls.some(c => c.sql === 'BEGIN'), 'không ghi gì');
         assert.equal(f.written.length, 0);
     });
@@ -155,6 +156,9 @@ describe('Tạo lệnh giao từ phiếu OUT: chặn, cảnh báo, nhập đè (
         const f = fake({block: true});
         const p = await C.previewOut(f.model, {inventory: 900});
         assert.deepEqual([p.used, p.block, p.problems], [{name: 'Bưu điện TP Vinh', phone: ''}, true, ['Thiếu Số điện thoại người nhận']]);
+        // Góp ý bấm thử lần 2: ô bị lỗi (giao diện tô nổi, đưa con trỏ vào) và câu kèm cách xử lý.
+        assert.deepEqual(p.fields, ['receiver_phone']);
+        assert.match(p.messages[0], /^Thiếu Số điện thoại người nhận\. Nhập họ tên và số điện thoại ở khối «Người nhận tại bưu điện»/);
         assert.equal(p.point_name, 'Bưu điện TP Vinh');
         const p2 = await C.previewOut(f.model, {inventory: 900, receiver_phone: '0912345678'});
         assert.deepEqual(p2.problems, []);
@@ -165,5 +169,31 @@ describe('Tạo lệnh giao từ phiếu OUT: chặn, cảnh báo, nhập đè (
         const R = require('../lib/request');
         assert.doesNotThrow(() => R.checkOutInput(input({receiver_name: 'A', receiver_phone: '0912345678'})));
         assert.throws(() => R.checkOutInput(input({customer_phone: 'x'})), e => e.code === 'XECA_REQUEST_INVALID');
+    });
+});
+
+describe('YCBS-03 Gói A — câu báo lỗi người nhận chỉ tới chỗ sửa (góp ý bấm thử lần 2)', () => {
+    const ok = {point_name: 'Bưu điện TP Vinh', address: '2 Nguyễn Thị Minh Khai, Vinh', receiver_name: 'Lan', receiver_phone: '0912345678'};
+    it('should tell which field is wrong', () => {
+        assert.deepEqual(D.problemList(Object.assign({}, ok, {address: 'Không có', receiver_name: '', receiver_phone: '0000000000'})).map(x => x.field),
+            ['address', 'receiver_name', 'receiver_phone']);
+        assert.deepEqual(D.problemList(ok), []);
+        assert.deepEqual(D.OVERRIDABLE, ['receiver_name', 'receiver_phone']);
+    });
+
+    it('should point to the override box for name / phone, and to the OUT or customer catalog for the address', () => {
+        assert.equal(D.outMessage({field: 'receiver_phone', text: 'Thiếu Số điện thoại người nhận'}), 'Thiếu Số điện thoại người nhận. Nhập họ tên và '
+            + 'số điện thoại ở khối «Người nhận tại bưu điện» ngay dưới danh sách phiếu xuất kho (nhập đè cho lệnh này), hoặc sửa danh mục khách hàng.');
+        assert.match(D.outMessage({field: 'address', text: 'Địa chỉ bưu điện không hợp lệ: "Không có"'}),
+            /^Địa chỉ bưu điện không hợp lệ: "Không có"\. Sửa địa chỉ giao trên phiếu xuất kho hoặc danh mục khách hàng — ô này không nhập đè được\.$/);
+        assert.match(D.outMessage({field: 'point_name', text: 'Thiếu Tên bưu điện'}), /Sửa tên điểm giao/);
+    });
+
+    it('should keep the old wording for the API path and warnings unchanged', async () => {
+        const db = v => ({pool: {query: async (sql, p) => ({rowCount: p[0] === D.KEYS.BLOCK ? 1 : 0, rows: p[0] === D.KEYS.BLOCK ? [{_value: v}] : []})}});
+        const bad = Object.assign({}, ok, {receiver_phone: ''});
+        assert.deepEqual((await D.check(db('true'), bad)).errors, [`Thiếu Số điện thoại người nhận — ${D.FIX}`]);
+        assert.match((await D.check(db('true'), bad, {out: true})).errors[0], /khối «Người nhận tại bưu điện»/);
+        assert.deepEqual(await D.check(db('false'), bad, {out: true}), {errors: [], warnings: ['Thiếu Số điện thoại người nhận']});
     });
 });
