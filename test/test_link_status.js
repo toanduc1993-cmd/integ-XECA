@@ -1,0 +1,148 @@
+const {describe, it} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const S = require('../lib/link-status');
+
+describe('YCBS-03 Gói H — nhóm trạng thái XECA, thẻ, tên tiếng Việt', () => {
+    it('should put each status in exactly one tab; confirmed = every status after waiting, except rejected / cancelled', () => {
+        assert.equal(S.tabOf('waiting_confirm'), 'waiting');
+        assert.equal(S.tabOf('rejected'), 'rejected');
+        for (const s of ['confirmed', 'scheduled', 'hn_accepted', 'picked_up', 'closed', 'shipped', 'delivered', 'completed', 'archived']){
+            assert.equal(S.tabOf(s), 'confirmed', s);
+            assert.ok(S.isConfirmed(s), s);
+        }
+        for (const s of [null, undefined, '', 'cancelled', 'trạng-thái-lạ']) assert.equal(S.tabOf(s), 'other', String(s));
+        for (const s of ['waiting_confirm', 'rejected', 'cancelled', null]) assert.ok(!S.isConfirmed(s), String(s));
+        // Vận đơn Lilog đã huỷ (99) luôn ở "Chưa gửi / đã huỷ", kể cả khi XECA chưa nhận sự kiện huỷ (xeca_status vẫn rejected).
+        for (const s of ['rejected', 'waiting_confirm', 'confirmed']) assert.equal(S.tabOf(s, 99), 'other', s);
+        assert.equal(S.tabOf('rejected', 20), 'rejected');
+        assert.equal(S.DEFAULT_TAB, 'confirmed');
+    });
+
+    it('should name statuses like XECA, with the partner of the hub', () => {
+        assert.equal(S.statusText('waiting_confirm', 'Sao Nghệ'), 'Chờ Sao Nghệ xác nhận');
+        assert.equal(S.statusText('rejected', 'Sao Nghệ'), 'Sao Nghệ từ chối');
+        assert.equal(S.statusText('confirmed'), 'Đối tác đã xác nhận');
+        assert.equal(S.statusText(null), 'Chưa gửi XECA');
+        assert.equal(S.statusText('lạ'), 'lạ');
+    });
+
+    it('should explain why shipping is blocked', () => {
+        assert.equal(S.notConfirmedError({xeca_status: 'hn_accepted'}), null);
+        assert.equal(S.notConfirmedError({xeca_status: 'waiting_confirm'}), 'Đối tác chưa xác nhận');
+        assert.equal(S.notConfirmedError({xeca_status: null}), 'Đối tác chưa xác nhận');
+        assert.equal(S.notConfirmedError({xeca_status: 'rejected', reject_reason: 'Thiếu xe'}), 'Đối tác đã từ chối: Thiếu xe — huỷ hoặc gửi lại vận đơn');
+        assert.equal(S.notConfirmedError({xeca_status: 'cancelled'}), 'Đơn XECA đã huỷ');
+    });
+
+    it('should build SQL for each tab; "other" = empty or unknown status', () => {
+        assert.deepEqual(S.tabWhere('rejected'), {sql: 'k.xeca_status = ANY($1::text[]) AND COALESCE(o.status, 0) <> 99', params: [['rejected']]});
+        const o = S.tabWhere('other');
+        assert.match(o.sql, /^\(o\.status = 99 OR k\.xeca_status IS NULL OR NOT/);
+        assert.ok(o.params[0].includes('waiting_confirm') && o.params[0].includes('rejected') && !o.params[0].includes('cancelled'));
+        assert.deepEqual(S.tabWhere('không-có').params, S.tabWhere('confirmed').params, 'thẻ lạ -> mặc định');
+    });
+
+    // Bảng tên chép từ XECA — so khoá khi chạy cạnh mã XECA (thư mục packages/integ-xeca của xecakhovan); chạy trong Lilog thì bỏ qua.
+    // Đọc dạng văn bản, không require ra ngoài gói.
+    const xecaFile = path.resolve(__dirname, '../../../modules/xeca-khovan/lib/state-machine.js');
+    it('should keep the same status names as XECA (STATUS_TEXT_TPL)', {skip: !fs.existsSync(xecaFile) && 'không có mã XECA cạnh gói'}, () => {
+        const src = fs.readFileSync(xecaFile, 'utf8');
+        const block = src.slice(src.indexOf('const STATUS_TEXT_TPL = {'), src.indexOf('};', src.indexOf('const STATUS_TEXT_TPL = {')));
+        const xeca = Object.fromEntries([...block.matchAll(/^\s+(\w+): '([^']*)',/gm)].map(m => [m[1], m[2]]));
+        assert.deepEqual(S.STATUS_TEXT_TPL, xeca);
+    });
+});
+
+describe('YCBS-03 Gói H — model xeca.link: danh sách theo thẻ, số đếm', () => {
+    const XecaLink = require('../models/xeca.link');
+    function model(rows){
+        const calls = [];
+        const m = Object.create(XecaLink.prototype);
+        m.pool = {query: async (sql, params) => { calls.push({sql, params}); return {rows: rows(sql)}; }};
+        return {m, calls};
+    }
+
+    it('should count every tab with the same filter as the list', async () => {
+        const {m, calls} = model(() => [{xeca_status: 'waiting_confirm', order_status: 20, n: 2}, {xeca_status: 'rejected', order_status: 20, n: 1},
+            {xeca_status: 'confirmed', order_status: 20, n: 3}, {xeca_status: 'closed', order_status: 30, n: 4}, {xeca_status: null, order_status: 1, n: 1},
+            {xeca_status: 'cancelled', order_status: 99, n: 2}, {xeca_status: 'rejected', order_status: 99, n: 5}]);
+        assert.deepEqual(await m.tab_counts({filter: '2'}), {waiting: 2, rejected: 1, confirmed: 7, other: 8});
+        assert.match(calls[0].sql, /AND k\.leg = \$1/);
+        assert.deepEqual(calls[0].params, [2]);
+    });
+
+    it('should list a tab with Vietnamese status, partner and the unfinished-cancel flag', async () => {
+        const {m, calls} = model(() => [{tp_order: 8, xeca_status: 'cancelled', tp_order_status: 99, has_held: true, partner: 'Sao Nghệ'}]);
+        const r = await m.list_tab({tab: 'other', filter: 'error'});
+        assert.equal(r[0].status_text, 'Đã huỷ');
+        assert.equal(r[0].cancel_unfinished, true);
+        assert.equal(r[0].tab, 'other');
+        assert.match(calls[0].sql, /\(o\.status = 99 OR k\.xeca_status IS NULL OR NOT \(k\.xeca_status = ANY\(\$1::text\[\]\)\)\) AND k\.last_error IS NOT NULL/);
+        await m.list_tab({});
+        assert.deepEqual(calls.filter(c => /FROM xeca_link k/.test(c.sql))[1].params, [S.CONFIRMED_STATUSES], 'mặc định thẻ Đã xác nhận');
+    });
+
+    it('should refuse the generic "Gửi lại" for a rejected order (reason required)', async () => {
+        const {m} = model(() => [{xeca_status: 'rejected'}]);
+        await assert.rejects(m.resend(8), /Gửi lại không sửa/);
+    });
+});
+
+describe('YCBS-03 Gói H — nút "Gửi lại" chỉ khi lần gửi gần nhất bị lỗi; đơn đã xác nhận thì không', () => {
+    const shipped = {leg: 1, shipped_report_no: 1, shipped_lines: [{source_line_id: '11', lot: 'A', qty: 3}]};
+    it('should allow resend only after a failed send, never re-sending a confirmed order as an update', () => {
+        assert.match(S.resendBlock(null), /chưa gửi sang XECA/);
+        assert.match(S.resendBlock({leg: 2, xeca_status: 'waiting_confirm', xeca_request_id: 'r'}, 20), /không lỗi/);
+        assert.equal(S.resendBlock({leg: 2, xeca_status: null, last_error: 'PROVIDER_NOT_CONFIGURED'}, 20), null, 'chưa gửi được lần nào');
+        assert.equal(S.resendBlock({leg: 2, xeca_status: 'waiting_confirm', xeca_request_id: 'r', last_error: 'mạng'}, 20), null);
+        assert.match(S.resendBlock({leg: 2, xeca_status: 'rejected', xeca_request_id: 'r', last_error: 'x'}, 20), /Gửi lại không sửa/);
+        for (const st of ['confirmed', 'scheduled', 'hn_accepted', 'assigned']){
+            assert.match(S.resendBlock({leg: 2, xeca_status: st, xeca_request_id: 'r', last_error: 'transport_request.shipped: QTY_MISMATCH'}, 20),
+                /Đối tác đã xác nhận — gửi lại sẽ đưa đơn XECA về "Chờ đối tác xác nhận" và gỡ tài xế/, st);
+        }
+        assert.equal(S.resendBlock({leg: 2, xeca_status: 'confirmed', xeca_request_id: 'r', last_error: 'huỷ chưa tới'}, 99), null, 'gửi lại lệnh huỷ');
+    });
+
+    it('should resend the stock report of a shipped leg-1 order only while XECA has not taken it', () => {
+        assert.match(S.resendBlock(Object.assign({xeca_status: 'hn_accepted', xeca_request_id: 'r'}, shipped), 20), /XECA đã nhận báo xuất kho/);
+        assert.equal(S.resendBlock(Object.assign({xeca_status: 'hn_accepted', ship_report_error: 'BÁO XUẤT KHO: LOCKED'}, shipped), 20), null);
+        assert.equal(S.shipReportPending(Object.assign({ship_report_error: 'LOCKED'}, shipped)), true);
+        assert.equal(S.shipReportPending(Object.assign({ship_report_error: 'LOCKED'}, shipped, {shipped_lines: []})), false);
+        assert.equal(S.shipReportPending(shipped), false);
+    });
+
+    function model(rows, setting){
+        const calls = [];
+        const m = Object.create(require('../models/xeca.link').prototype);
+        m.pool = {query: async (sql, params) => {
+            calls.push({sql, params});
+            if (/FROM res_setting/.test(sql)) return {rowCount: setting ? 1 : 0, rows: setting ? [{_value: setting}] : []};
+            return {rows: rows(sql)};
+        }};
+        return {m, calls};
+    }
+
+    it('should refuse "Gửi lại" on the server for a confirmed order and when nothing failed', async () => {
+        const {m} = model(() => [{leg: 2, xeca_status: 'hn_assigned', xeca_request_id: 'r', last_error: 'x', order_status: 20}]);
+        await assert.rejects(m.resend(8), /Đối tác đã xác nhận/);
+        const ok = model(() => [{leg: 2, xeca_status: 'waiting_confirm', xeca_request_id: 'r', last_error: null, order_status: 20}]);
+        await assert.rejects(ok.m.resend(8), /không cần gửi lại/);
+    });
+
+    it('should flag rows: waiting for the XECA driver (setting on), stock report not taken, resend allowed', async () => {
+        const rows = () => [
+            {tp_order: 1, leg: 1, xeca_status: 'hn_assigned', xeca_request_id: 'r', tp_order_status: 20, shipped_report_no: 0},
+            {tp_order: 2, leg: 1, xeca_status: 'hn_accepted', xeca_request_id: 'r', tp_order_status: 20, shipped_report_no: 0, driver_accepted_at: '2026-12-01T03:00:00Z'},
+            Object.assign({tp_order: 3, xeca_status: 'scheduled', xeca_request_id: 'r', tp_order_status: 20, ship_report_error: 'BÁO XUẤT KHO: LOCKED',
+                last_error: 'BÁO XUẤT KHO: LOCKED'}, shipped),
+            {tp_order: 4, leg: 2, xeca_status: 'confirmed', xeca_request_id: 'r', tp_order_status: 20, last_error: 'x'},
+        ];
+        const on = await model(rows, 'true').m.list_tab({tab: 'confirmed'});
+        assert.deepEqual(on.map(r => [r.tp_order, r.require_driver, r.driver_wait, r.ship_report_pending, r.can_resend]),
+            [[1, true, true, false, false], [2, true, false, false, false], [3, true, false, true, true], [4, true, false, false, false]]);
+        const off = await model(rows, 'false').m.list_tab({tab: 'confirmed'});
+        assert.deepEqual(off.map(r => [r.require_driver, r.driver_wait]), [[false, false], [false, false], [false, false], [false, false]]);
+    });
+});

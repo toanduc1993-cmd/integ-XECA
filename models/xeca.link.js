@@ -3,6 +3,23 @@ const auth = require('../auth');
 const {withIndexes} = require('../lib/indexes');
 const request = require('../lib/create-request');
 const shipOut = require('../lib/ship-out');
+const linkStatus = require('../lib/link-status');
+const rejected = require('../lib/cancel-rejected');
+const settings = require('../lib/settings');
+const orderDetail = require('../lib/order-detail');
+
+/**
+ * Lỗi của lib/ship-out.js mang mã ở `message`, câu cho người dùng ở `details` — giao diện chỉ hiện `message`, nên đổi sang câu chữ
+ * (vd "Đối tác chưa xác nhận" thay cho "NOT_CONFIRMED"; trước YCBS-03 Gói H các lỗi cũ như "STOCK_SHORT" cũng hiện mã).
+ */
+async function readable(promise){
+    try {
+        return await promise;
+    } catch (e){
+        if (e instanceof shipOut.ShipOutError) throw Object.assign(new Error(e.details.join('; ')), {code: e.code, details: e.details});
+        throw e;
+    }
+}
 
 /**
  * xeca.link — liên kết vận đơn Lilog ↔ yêu cầu vận chuyển XECA (1-1). Ghi bởi lib/push.js và
@@ -30,6 +47,14 @@ class XecaLink extends Model {
             last_shipped_at: {datatype: 'TIMESTAMPTZ', label: 'Báo xuất kho gần nhất'},
             // Chặng 2 tạo từ phiếu OUT có sẵn (b14): kế hoạch giữ lô FEFO, dùng lại khi "Thử lại".
             hold_plan: {datatype: 'JSONB', label: 'Kế hoạch giữ lô (b14)'},
+            // YCBS-03 Gói H (migration 1796113476493): ghi khi nhận sự kiện accepted / rejected — lib/handlers.js.
+            accepted_at: {datatype: 'TIMESTAMPTZ', label: 'Đối tác xác nhận lúc'},
+            rejected_at: {datatype: 'TIMESTAMPTZ', label: 'Đối tác từ chối lúc'},
+            reject_reason: {datatype: DATATYPES.TEXT, label: 'Lý do đối tác từ chối'},
+            // Bước 4.3, phương án A: tài xế XECA nhận việc (b6) — chặn "Xuất kho XECA" khi bật integ.xeca.require_driver_accepted;
+            // XECA chưa nhận báo xuất kho (lý do) — cảnh báo lệch trên màn "Vận đơn gửi XECA".
+            driver_accepted_at: {datatype: 'TIMESTAMPTZ', label: 'Tài xế XECA nhận việc lúc'},
+            ship_report_error: {datatype: DATATYPES.TEXT, label: 'XECA chưa nhận báo xuất kho (lý do)'},
         }, db);
     }
 
@@ -40,6 +65,10 @@ class XecaLink extends Model {
             create_request: auth.CREATE.id, continue_request: auth.CREATE.id,
             request_outs: auth.CREATE.id, create_from_out: auth.CREATE.id, preview_out: auth.CREATE.id,
             ship_out: auth.SHIP.id, return_diff: auth.SHIP.id, send_lot_update: auth.SHIP.id, print_tokhai: auth.SHIP.id,
+            resend_ship_report: auth.SHIP.id,
+            // YCBS-03 Gói H (quyết định 7): quyền tạo yêu cầu XECA + kiểm chủ hàng; hàm của Lilog tự kiểm quyền đổi trạng thái.
+            list_tab: auth.VIEW.id, tab_counts: auth.VIEW.id, order_detail: auth.VIEW.id,
+            cancel_rejected: auth.CREATE.id, reopen_rejected: auth.CREATE.id, resend_rejected: auth.CREATE.id,
         };
     }
 
@@ -47,9 +76,30 @@ class XecaLink extends Model {
         throw new Error('xeca.link không ghi trực tiếp');
     }
 
+    /**
+     * "Gửi lại" — chỉ khi lần gửi gần nhất bị lỗi; đơn đối tác đã xác nhận thì từ chối (lib/link-status.js resendBlock). Đơn bị đối tác
+     * từ chối: gửi lại phải có lý do + lịch sử (YCBS-03 Gói H, quyết định 3) — dùng resend_rejected.
+     */
     async resend(tpOrderId){
-        await require('../worker').resend(this.db, parseInt(tpOrderId, 10));
+        const id = parseInt(tpOrderId, 10);
+        const link = (await this.pool.query(
+            'SELECT k.*, o.status AS order_status FROM xeca_link k LEFT JOIN tp_order o ON o.id = k.tp_order WHERE k.tp_order = $1', [id])).rows[0];
+        const block = linkStatus.resendBlock(link, link && link.order_status);
+        if (block) throw new Error(block);
+        await require('../worker').resend(this.db, id);
         return {ok: true};
+    }
+
+    /**
+     * "Gửi lại báo xuất kho" (thủ kho — quyền xuất kho): Lilog đã xuất kho nhưng XECA chưa nhận báo (vd xuất trước khi tài xế XECA
+     * nhận việc). Gửi lần báo mới nhất; XECA nhận khi đơn đã ở bước 6. Không xuất thêm, không đổi tồn kho.
+     */
+    async resend_ship_report(tpOrderId){
+        const id = await this._check_ship(tpOrderId);
+        const {link} = await readable(shipOut.loadLink(this.db, id));
+        if (!linkStatus.shipReported(link)) throw new Error('Chưa "Xuất kho XECA" — chưa có báo xuất kho để gửi lại');
+        await require('../worker').enqueue(this.db, {kind: 'stock_shipped', tp_order: id, report_no: Number(link.shipped_report_no)}, `manual-${Date.now()}`);
+        return {ok: true, report_no: Number(link.shipped_report_no)};
     }
 
     /** Dữ liệu cho form tạo yêu cầu theo chặng (1 | 2). */
@@ -94,6 +144,92 @@ class XecaLink extends Model {
         return request.previewOut(this, args || {});
     }
 
+    // ─── YCBS-03 Gói H — thẻ trạng thái, đơn bị đối tác từ chối ─────────────────────────────────
+
+    /** Điều kiện chung của danh sách và số đếm: {filter: '' | 'error' | '1' | '2'} (bộ lọc có sẵn của màn hình). */
+    _filterWhere(filter, params){
+        if (filter === 'error') return ' AND k.last_error IS NOT NULL';
+        if (filter === '1' || filter === '2'){
+            params.push(Number(filter));
+            return ' AND k.leg = $' + params.length;
+        }
+        return '';
+    }
+
+    /**
+     * Vận đơn của một thẻ ({tab: waiting | rejected | confirmed | other, filter}) — cùng tên cột với danh sách cũ (tp_order_code,
+     * tp_order_status, inventory_code) + tên trạng thái tiếng Việt, đối tác, lý do từ chối, còn giữ lô.
+     * Không lọc theo chủ hàng (quyết định 8 — việc để sau, như danh sách cũ).
+     */
+    async list_tab(args){
+        const a = args || {};
+        const tab = linkStatus.TABS[a.tab] ? a.tab : linkStatus.DEFAULT_TAB;
+        const w = linkStatus.tabWhere(tab);
+        const params = w.params.slice();
+        const extra = this._filterWhere(a.filter, params);
+        const rows = (await this.pool.query(
+            `SELECT k.*, o.code AS tp_order_code, o.status AS tp_order_status, i.code AS inventory_code, h.partner,
+                    EXISTS (SELECT 1 FROM wh_inventory_line l WHERE l.inventory = k.inventory AND l.status = ${rejected.LINE.ON_HOLD}) AS has_held
+             FROM xeca_link k
+             LEFT JOIN tp_order o ON o.id = k.tp_order
+             LEFT JOIN wh_inventory i ON i.id = k.inventory
+             LEFT JOIN xeca_hub h ON h.warehouse = CASE WHEN k.leg = 1 THEN i.destination ELSE i.source END
+             WHERE ${w.sql}${extra}
+             ORDER BY k.updated_at DESC NULLS LAST LIMIT 200`, params)).rows;
+        const requireDriver = await settings.readBool(this, settings.KEYS.REQUIRE_DRIVER);
+        return rows.map(r => Object.assign(r, {tab, status_text: linkStatus.statusText(r.xeca_status, r.partner),
+            // Huỷ dừng giữa chừng (§10 c): vận đơn đã huỷ mà còn giữ lô — hiện cảnh báo + nút "Huỷ" làm tiếp.
+            cancel_unfinished: r.tp_order_status === rejected.TP.CANCELLED && r.has_held,
+            // Bước 4.3 (phương án A): chờ tài xế XECA nhận việc thay cho nút "Xuất kho XECA" (khi bật thiết lập); lệch kho; "Gửi lại".
+            require_driver: requireDriver,
+            driver_wait: requireDriver && r.leg === 1 && !r.driver_accepted_at && !linkStatus.shipReported(r),
+            ship_report_pending: linkStatus.shipReportPending(r),
+            can_resend: !linkStatus.resendBlock(r, r.tp_order_status)}));
+    }
+
+    /** Chi tiết đơn hàng của một dòng (chỉ đọc, quyền xem — lib/order-detail.js; YCBS-03 Gói I mục 4 kéo lên đợt 1). */
+    async order_detail(tpOrderId){
+        try {
+            return await orderDetail.orderDetail(this.db, tpOrderId);
+        } catch (e){
+            if (e instanceof orderDetail.DetailError) throw new Error(e.message);
+            throw e;
+        }
+    }
+
+    /** Số đếm từng thẻ (cùng bộ lọc với danh sách): {waiting, rejected, confirmed, other}. */
+    async tab_counts(args){
+        const a = args || {};
+        const params = [];
+        const extra = this._filterWhere(a.filter, params);
+        const rows = (await this.pool.query(
+            `SELECT k.xeca_status, o.status AS order_status, count(*)::int AS n FROM xeca_link k LEFT JOIN tp_order o ON o.id = k.tp_order
+             WHERE true${extra} GROUP BY k.xeca_status, o.status`, params)).rows;
+        const out = {waiting: 0, rejected: 0, confirmed: 0, other: 0};
+        for (const r of rows) out[linkStatus.tabOf(r.xeca_status, r.order_status)] += r.n;
+        return out;
+    }
+
+    /** "Huỷ" vận đơn bị đối tác từ chối (hoặc làm tiếp lần huỷ dở): {tp_order, reason?}. */
+    async cancel_rejected(args){
+        const a = typeof args === 'object' && args ? args : {tp_order: args};
+        const id = await this._check_ship(a.tp_order);
+        return rejected.cancelRejected(this.db, this.context, id, a.reason);
+    }
+
+    /** "Sửa và gửi lại": về Nháp, giữ lô — sửa trên form vận đơn rồi "Thử lại". */
+    async reopen_rejected(tpOrderId){
+        const id = await this._check_ship(tpOrderId);
+        return rejected.reopenRejected(this.db, this.context, id);
+    }
+
+    /** "Gửi lại không sửa": {tp_order, reason} — lý do bắt buộc. */
+    async resend_rejected(args){
+        const a = args || {};
+        const id = await this._check_ship(a.tp_order);
+        return rejected.resendRejected(this.db, this.context, id, a.reason, (db, tp, opts) => require('../worker').resend(db, tp, opts));
+    }
+
     // ─── b7 — thủ kho kho tổng (lib/ship-out.js) ──────────────────────────────────────────────
 
     _enqueue(){
@@ -112,20 +248,20 @@ class XecaLink extends Model {
     /** "Xuất kho XECA": FEFO trên kho tổng, trừ tồn, báo XECA. */
     async ship_out(tpOrderId){
         const id = await this._check_ship(tpOrderId);
-        return shipOut.shipOut(this.db, this.context, id, this._enqueue());
+        return readable(shipOut.shipOut(this.db, this.context, id, this._enqueue()));
     }
 
     /** "Nhập lại phần chênh": {tp_order, items: [{source_line_id, lot, qty}]}. */
     async return_diff(args){
         const a = args || {};
         const id = await this._check_ship(a.tp_order);
-        return shipOut.returnDiff(this.db, this.context, id, a.items, this._enqueue());
+        return readable(shipOut.returnDiff(this.db, this.context, id, a.items, this._enqueue()));
     }
 
     /** "Gửi lại lô / HSD" sau khi BTCOM sửa trên phiếu. */
     async send_lot_update(tpOrderId){
         const id = await this._check_ship(tpOrderId);
-        return shipOut.sendLotUpdate(this.db, id, this._enqueue());
+        return readable(shipOut.sendLotUpdate(this.db, id, this._enqueue()));
     }
 
     /**
@@ -135,7 +271,8 @@ class XecaLink extends Model {
     async print_tokhai(args){
         const a = typeof args === 'object' && args ? args : {tp_order: args};
         const id = await this._check_ship(a.tp_order);
-        const {link} = await shipOut.loadLink(this.db, id);
+        // Chặn khi đối tác chưa xác nhận (YCBS-03 Gói H §3.4) — trước khi gọi XECA.
+        const {link} = await readable(shipOut.loadLink(this.db, id));
         if (!(Number(link.shipped_report_no) > 0)) throw new Error('Chưa "Xuất kho XECA" — XECA chỉ cấp tờ khai sau khi nhận báo xuất kho');
         const provider = await require('../lib/push').getProvider(this.db);
         if (!provider) throw new Error('Chưa có Service Provider xeca-khovan');

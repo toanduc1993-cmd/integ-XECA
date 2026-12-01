@@ -108,6 +108,50 @@ describe('Push — báo xuất kho / sửa lô (L3, L4)', () => {
         assert.match(saved.params[1], /^SỬA LÔ: LOCKED \| đã nhận hàng/);
     });
 
+    // YCBS-03 Gói H (bước 4.3): Lilog đã xuất kho, XECA từ chối báo (vd LOCKED — xuất trước khi tài xế XECA nhận việc) -> cảnh báo lệch kho.
+    it('should keep the refusal of a stock report in ship_report_error, and clear it once XECA takes the report', async () => {
+        const d = db(link);
+        const err = Object.assign(new Error('LOCKED'), {code: 'LOCKED', details: ['Yêu cầu đang ở trạng thái scheduled'], retryable: false});
+        await push.run(d, {kind: 'stock_shipped', tp_order: 5}, {provider: {ingest: async () => { throw err; }}});
+        const flag = d.calls.find(c => c.sql.startsWith('UPDATE xeca_link SET ship_report_error'));
+        assert.deepEqual(flag.params, [5, 'LOCKED | Yêu cầu đang ở trạng thái scheduled']);
+        const lot = db(link);
+        await push.run(lot, {kind: 'lot_updated', tp_order: 5, lines: []}, {provider: {ingest: async () => { throw err; }}});
+        assert.ok(!lot.calls.some(c => /ship_report_error = \$2/.test(c.sql)), 'sửa lô không phải báo xuất kho');
+
+        const ok = db(Object.assign({}, link, {ship_report_error: 'LOCKED'}));
+        await push.run(ok, {kind: 'stock_shipped', tp_order: 5}, {provider: {ingest: async () => ({status: 'hn_accepted'})}});
+        const clear = ok.calls.find(c => /SET last_event_id = \$2/.test(c.sql));
+        assert.match(clear.sql, /ship_report_error = CASE WHEN \$3 THEN NULL ELSE ship_report_error END/);
+        assert.equal(clear.params[2], true);
+    });
+
+    it('should forget the accepting XECA driver when the order is sent again (update) or cancelled', async () => {
+        const run = async (status, hasLink) => {
+            const calls = [];
+            const d = {pool: {query: async (sql, params) => {
+                calls.push({sql, params});
+                if (sql.includes('FROM tp_order o LEFT JOIN tp_carrier')) return {rows: [{id: 5, status, provider: 'xeca'}]};
+                if (sql.includes('SELECT * FROM xeca_link')) return {rows: hasLink ? [{tp_order: 5, xeca_request_id: 'r1'}] : []};
+                return {rows: []};
+            }}};
+            const payload = require('../lib/payload');
+            const orig = payload.load;
+            payload.load = async (db, id, type) => ({envelope: {event_id: 'e1', event_type: type}, inv: {id: 9}, leg: 1});
+            try {
+                await push.run(d, {tp_order: 5}, {provider: {ingest: async () => ({request_id: 'r1', code: 'KV1-1', status: 'waiting_confirm'})}});
+            } finally {
+                payload.load = orig;
+            }
+            return calls.find(c => c.sql.trim().startsWith('INSERT INTO xeca_link'));
+        };
+        const upd = await run(20, true);
+        assert.match(upd.sql, /driver_accepted_at = CASE WHEN \$8 THEN NULL ELSE xeca_link.driver_accepted_at END/);
+        assert.equal(upd.params[7], true, 'gửi sửa');
+        assert.equal((await run(99, true)).params[7], true, 'huỷ');
+        assert.equal((await run(20, false)).params[7], false, 'gửi lần đầu');
+    });
+
     it('should throw network errors so Bull retries', async () => {
         const d = db(link);
         await assert.rejects(push.run(d, {kind: 'stock_shipped', tp_order: 5}, {provider: {ingest: async () => { throw new Error('XECA HTTP 502'); }}}),

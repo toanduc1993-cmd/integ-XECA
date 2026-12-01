@@ -96,28 +96,36 @@ block main
           tr(v-if="!outs.length")
             td.kt-font-muted(colspan="6") Không có phiếu xuất kho chờ giao XECA tại kho trung chuyển này
     //- YCBS-03 §2.5 (2.0.0): người nhận tại bưu điện — kiểm ngay khi chọn phiếu; nhập đè chỉ ghi vào vận đơn, không sửa danh mục.
-    .kt-portlet__body(v-if="form.inventory && preview")
-      h6 Người nhận tại bưu điện
-      .text-muted.mb-2
+    //- Góp ý bấm thử lần 2 (01/12/2026): có lỗi thì khối tô nổi, hiện sẵn hai ô nhập đè, tự cuộn tới và đưa con trỏ vào ô sai đầu tiên;
+    //- câu lỗi nói cách xử lý (lib/drop-check.js outMessage).
+    #receiver-box.kt-portlet__body(v-if="form.inventory && preview", :style="receiverBoxStyle")
+      h5.mb-1 Người nhận tại bưu điện
+      .text-muted.mb-3
         | {{preview.point_name}} · {{preview.address || 'chưa có địa chỉ'}}
         br
         | Theo phiếu / danh mục khách hàng: {{preview.original.name || '(trống)'}} · {{preview.original.phone || '(trống)'}}
+      .alert(v-if="preview.problems.length", :class="preview.block ? 'alert-danger' : 'alert-warning'", style="display:block;")
+        div
+          b {{preview.block ? 'Không tạo được lệnh:' : 'Cảnh báo (chưa bật chặn, vẫn tạo được lệnh):'}}
+        div(v-for="m in (preview.messages || preview.problems)") {{m}}
+      .kt-font-bold.mb-2 Nhập đè cho lệnh này (không sửa danh mục khách hàng)
       .row
         .col-md-4.form-group
-          label Họ tên người nhận (nhập đè, tuỳ chọn)
-          input.form-control(v-model.trim="override.receiver_name", :placeholder="preview.original.name", maxlength="200", @change="loadPreview")
+          label Họ tên người nhận
+          input.form-control(ref="ovName", :class="{'is-invalid': hasField('receiver_name')}", v-model.trim="override.receiver_name",
+            :placeholder="preview.original.name", maxlength="200", @change="loadPreview()", @keyup.enter="loadPreview()")
+          .invalid-feedback(v-if="hasField('receiver_name')") {{fieldText('receiver_name')}}
         .col-md-3.form-group
-          label Số điện thoại (nhập đè, tuỳ chọn)
-          input.form-control(v-model.trim="override.receiver_phone", :placeholder="preview.original.phone", maxlength="30", @change="loadPreview")
+          label Số điện thoại người nhận
+          input.form-control(ref="ovPhone", :class="{'is-invalid': hasField('receiver_phone')}", v-model.trim="override.receiver_phone",
+            :placeholder="preview.original.phone || 'vd 0912345678'", maxlength="30", @change="loadPreview()", @keyup.enter="loadPreview()")
+          .invalid-feedback(v-if="hasField('receiver_phone')") {{fieldText('receiver_phone')}}
         .col-md-5.form-group
           label Sẽ gửi XECA
           div
             b {{preview.used.name || '(trống)'}}
             |  · {{preview.used.phone || '(trống)'}}
-      .alert(v-if="preview.problems.length", :class="preview.block ? 'alert-danger' : 'alert-warning'")
-        div
-          b {{preview.block ? 'Không tạo được lệnh — sửa hoặc nhập đè:' : 'Cảnh báo (chưa bật chặn, vẫn tạo được lệnh):'}}
-        div(v-for="p in preview.problems") {{p}}
+          .kt-font-success(v-if="!preview.problems.length && (override.receiver_name || override.receiver_phone)", style="font-size:12px;") Hợp lệ — bấm "Tạo và gửi XECA"
 
   .kt-portlet(v-if="form.leg === 1")
     .kt-portlet__head
@@ -204,9 +212,15 @@ block script
       },
       watch: {
         // Chọn phiếu khác: bỏ nhập đè cũ, kiểm lại người nhận.
-        'form.inventory': function(){ this.override = {receiver_name: '', receiver_phone: ''}; this.preview = null; this.loadPreview(); }
+        'form.inventory': function(){ this.override = {receiver_name: '', receiver_phone: ''}; this.preview = null; this.loadPreview({focus: true}); }
       },
       computed: {
+        receiverBoxStyle: function(){
+          var p = this.preview;
+          if (!p || !p.problems.length) return {};
+          return p.block ? {border: '2px solid #fd397a', background: '#fff5f8', borderRadius: '4px', margin: '0 15px 15px'}
+            : {border: '2px solid #ffb822', background: '#fffbf0', borderRadius: '4px', margin: '0 15px 15px'};
+        },
         // Nơi người nhận đứng: chặng 1 = kho trung chuyển đến, chặng 2 = điểm VNPOST nhận.
         receiverPlace: function(){
           var vm = this;
@@ -281,12 +295,28 @@ block script
         productChange: function(l){ l.unit = null; this.loadStock(l); },
         quantityChange: function(l){ if (this.form.leg === 2) this.loadStock(l); },
         fmtDate: function(d){ return d ? new Date(d).toLocaleDateString('vi-VN') : '—'; },
-        loadPreview: function(){
-          var vm = this; if (!vm.form.inventory){ vm.preview = null; return; }
+        // opts.focus: chọn phiếu / bấm tạo bị chặn — có lỗi thì cuộn tới khối người nhận, con trỏ vào ô sai đầu tiên.
+        loadPreview: function(opts){
+          var vm = this; if (!vm.form.inventory){ vm.preview = null; return Promise.resolve(); }
           var args = {inventory: vm.form.inventory};
           if (vm.override.receiver_name) args.receiver_name = vm.override.receiver_name;
           if (vm.override.receiver_phone) args.receiver_phone = vm.override.receiver_phone;
-          vm.call('preview_out', [args]).then(function(p){ vm.preview = p; }).catch(function(e){ toastr.error(e.message); });
+          return vm.call('preview_out', [args]).then(function(p){
+            vm.preview = p;
+            if (opts && opts.focus && p.problems.length) vm.focusReceiver();
+          }).catch(function(e){ toastr.error(e.message); });
+        },
+        hasField: function(f){ return !!(this.preview && this.preview.fields && this.preview.fields.indexOf(f) >= 0); },
+        fieldText: function(f){ var i = this.preview.fields.indexOf(f); return i >= 0 ? this.preview.problems[i] : ''; },
+        focusReceiver: function(){
+          var vm = this;
+          vm.$nextTick(function(){
+            var box = document.getElementById('receiver-box');
+            if (box) box.scrollIntoView({block: 'center'});
+            var first = ['receiver_name', 'receiver_phone'].filter(vm.hasField)[0];
+            var input = first === 'receiver_name' ? vm.$refs.ovName : first === 'receiver_phone' ? vm.$refs.ovPhone : null;
+            if (input) input.focus({preventScroll: true});
+          });
         },
         submitOut: function(){
           var vm = this;
@@ -300,7 +330,11 @@ block script
             if (r.status === 'ready') toastr.success('Đã tạo lệnh giao và gửi XECA: ' + r.tp_order_code);
             else toastr.warning('Đã tạo nhưng còn nháp: ' + r.tp_order_code);
             vm.clientRef = uuid(); vm.form.inventory = null; vm.loadOuts(); vm.result = r;
-          }).catch(function(e){ vm.errors = String(e.message).split('; '); })
+          }).catch(function(e){
+            vm.errors = String(e.message).split('; ');
+            // Bị chặn vì người nhận: đưa người dùng tới khối nhập đè (kiểm lại theo giá trị đang nhập).
+            if (/người nhận|bưu điện|điểm giao/i.test(e.message)) vm.loadPreview({focus: true});
+          })
             .then(function(){ vm.busy = false; });
         },
         submit: function(){

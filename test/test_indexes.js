@@ -23,10 +23,10 @@ describe('xeca_* indexes', () => {
         withIndexes(Fake);
         const a = new Fake(false); await a.sync();
         assert.deepEqual(a.calls.slice(0, 1), ['base-sync']);
-        assert.equal(a.calls.filter(c => /CREATE INDEX IF NOT EXISTS/.test(c)).length, 2);
+        assert.equal(a.calls.filter(c => /CREATE INDEX IF NOT EXISTS/.test(c)).length, INDEXES.xeca_link.length);
         const b = new Fake(true); await b.sync();
         assert.deepEqual(b.calls, ['base-sync']);
         const c = new Fake(false); await c.init();
-        assert.equal(c.calls.length, 3);
+        assert.equal(c.calls.length, 1 + INDEXES.xeca_link.length);
     });
 });

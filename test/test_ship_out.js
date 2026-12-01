@@ -17,6 +17,7 @@ function fakeDb(state){
     const received = [];
     const route = (sql, params) => {
         if (sql.startsWith('SELECT * FROM xeca_link')) return state.link ? [state.link] : [];
+        if (sql.startsWith('SELECT _value FROM res_setting')) return state.settings && state.settings[params[0]] ? [{_value: state.settings[params[0]]}] : [];
         if (sql.startsWith('SELECT * FROM wh_inventory WHERE')) return [{id: 9, code: 'TRF9', source: 100, owner: 1}];
         if (sql.startsWith('SELECT * FROM wh_inventory_line WHERE inventory')) return state.lines.filter(l => l.inventory === 9);
         if (sql.startsWith('SELECT l.id, l.product')) {
@@ -24,6 +25,7 @@ function fakeDb(state){
         }
         if (sql.startsWith('SELECT id, code FROM product')) return params[0].map(id => ({id, code: 'SP' + id}));
         if (sql.startsWith("SELECT id FROM wh_warehouse WHERE type = 'blackhole'")) return [{id: 1}];
+        if (sql.startsWith('SELECT code, name FROM wh_warehouse')) return [{code: 'HN', name: 'Kho tổng Hà Nội'}];
         if (sql.startsWith('SELECT id, unit, quantity FROM wh_inventory_line WHERE inventory')) {
             return written[written.length - 1].lines.map((l, i) => ({id: 5000 + i, unit: l.unit, quantity: l.quantity}));
         }
@@ -45,6 +47,7 @@ function fakeDb(state){
             if (name === 'product') return {get_base_unit: async () => ({id: 1})};
             if (name === 'wh.inventory') return {
                 ship: async (id, lines) => {
+                    if (state.shipError) throw new Error(state.shipError);
                     for (const l of lines){
                         shipped.push(l);
                         const cur = state.lines.find(x => x.id === l.id);
@@ -69,7 +72,8 @@ function fakeDb(state){
     return db;
 }
 const enqueue = db => async job => { db.jobs.push(job); };
-const baseLink = () => ({tp_order: 5, inventory: 9, leg: 1, xeca_request_id: 'r-1', shipped_report_no: 0});
+// Đối tác đã xác nhận (YCBS-03 Gói H: chưa xác nhận thì không xuất kho / in tờ khai).
+const baseLink = () => ({tp_order: 5, inventory: 9, leg: 1, xeca_request_id: 'r-1', shipped_report_no: 0, xeca_status: 'hn_accepted'});
 
 describe('Xuất kho XECA (b7, SPEC-ycbs01 T8) — FEFO trên cả kho, tách theo vị trí', () => {
     // Hồi quy TRF.2610.0004: hàng không nằm ở vị trí id nhỏ nhất → trước đây "tồn kho không đủ", phiếu xuất dở.
@@ -276,5 +280,74 @@ describe('reportLines', () => {
             {status: LINE_STATUS.NEW, qty_base: 12, batch_id: null, expired_date: null},
         ]}];
         assert.deepEqual(reportLines(groups), [{source_line_id: '11', lot: '7', expired_date: null, qty: 1}]);
+    });
+});
+
+describe('YCBS-03 Gói H — chưa có xác nhận của đối tác thì không xuất kho, không gửi lô, không nhập lại', () => {
+    const lines = () => [{id: 11, inventory: 9, product: 501, status: LINE_STATUS.NEW, unit: 3, quantity: 20, qty_base: 20}];
+    for (const [status, re] of [['waiting_confirm', /^Đối tác chưa xác nhận$/], [null, /^Đối tác chưa xác nhận$/],
+        ['rejected', /^Đối tác đã từ chối: Kho không đủ xe/], ['cancelled', /^Đơn XECA đã huỷ$/]]){
+        it(`should block "Xuất kho XECA" when xeca_status = ${status} and leave stock untouched`, async () => {
+            const state = {link: Object.assign(baseLink(), {xeca_status: status, reject_reason: 'Kho không đủ xe'}), lines: lines(),
+                stock: {501: [lot(901, 1, 100)]}};
+            const db = fakeDb(state);
+            await assert.rejects(shipOut(db, {}, 5, enqueue(db)), e => e instanceof ShipOutError && e.code === 'NOT_CONFIRMED' && re.test([].concat(e.details)[0]));
+            assert.equal(db.shipped.length, 0, 'không xuất kho — tồn kho không đổi');
+            assert.equal(db.jobs.length, 0, 'không báo XECA');
+        });
+    }
+
+    it('should allow every status from confirmed onwards', async () => {
+        for (const status of ['confirmed', 'scheduled', 'hn_assigned', 'hn_accepted']){
+            const state = {link: Object.assign(baseLink(), {xeca_status: status}), lines: lines(), stock: {501: [lot(901, 1, 100)]},
+                batches: {1: {batch_id: 'A'}}};
+            const db = fakeDb(state);
+            await shipOut(db, {}, 5, enqueue(db));
+            assert.equal(db.shipped.length, 1, status);
+        }
+    });
+
+    it('should block "Gửi lại lô / HSD" and "Nhập lại phần chênh" through the same check', async () => {
+        const db = fakeDb({link: Object.assign(baseLink(), {xeca_status: 'waiting_confirm', shipped_report_no: 1}), lines: []});
+        await assert.rejects(sendLotUpdate(db, 5, enqueue(db)), e => e.code === 'NOT_CONFIRMED');
+        await assert.rejects(returnDiff(db, {}, 5, [{source_line_id: '11', lot: 'A', qty: 1}], enqueue(db)), e => e.code === 'NOT_CONFIRMED');
+    });
+});
+
+describe('YCBS-03 Gói H — thủ kho chưa được gán kho tổng: câu báo nói rõ kho và cách gán', () => {
+    it('should name the warehouse when Lilog refuses for lack of the ship permission, and not report to XECA', async () => {
+        const state = {link: baseLink(), lines: [{id: 11, inventory: 9, product: 501, status: LINE_STATUS.NEW, unit: 3, quantity: 2, qty_base: 2}],
+            stock: {501: [lot(901, 1, 100)]}, shipError: 'Bạn không có quyền Xác nhận ship'};
+        const db = fakeDb(state);
+        await assert.rejects(shipOut(db, {}, 5, enqueue(db)), e => e instanceof ShipOutError && e.code === 'WAREHOUSE_PERMISSION'
+            && /^Bạn không có quyền Xác nhận ship tại kho HN \(Kho tổng Hà Nội\) — nhờ quản trị gán tài khoản vào kho này/.test(e.details[0]));
+        assert.equal(db.jobs.length, 0, 'không báo XECA');
+        const other = fakeDb(Object.assign({}, state, {link: baseLink(), shipError: 'lỗi khác'}));
+        await assert.rejects(shipOut(other, {}, 5, enqueue(other)), e => !(e instanceof ShipOutError) && e.message === 'lỗi khác');
+    });
+});
+
+describe('YCBS-03 Gói H (bước 4.3, phương án A) — chỉ xuất kho khi tài xế XECA đã nhận việc (thiết lập bật)', () => {
+    const lines = () => [{id: 11, inventory: 9, product: 501, unit: 1, status: LINE_STATUS.NEW, qty_base: 3, quantity: 3}];
+    const REQUIRE = {'integ.xeca.require_driver_accepted': 'true'};
+
+    it('should refuse before touching stock when the setting is on and no driver accepted yet', async () => {
+        const state = {link: Object.assign(baseLink(), {xeca_status: 'hn_assigned', xeca_code: 'KV1-261201-00170'}), lines: lines(),
+            stock: {501: [lot(901, 1, 100)]}, settings: REQUIRE};
+        const db = fakeDb(state);
+        await assert.rejects(shipOut(db, {}, 5, enqueue(db)),
+            e => e instanceof ShipOutError && e.code === 'DRIVER_NOT_ACCEPTED' && /^Chờ tài xế XECA nhận việc — .*KV1-261201-00170/.test(e.details[0]));
+        assert.deepEqual([db.shipped.length, db.jobs.length], [0, 0]);
+        assert.ok(!db.calls.some(c => /FROM wh_inventory_line|UPDATE/.test(c.sql)), 'không đọc / ghi dòng phiếu, không đổi tồn');
+    });
+
+    it('should ship once the driver accepted (setting on), and as before when the setting is off', async () => {
+        for (const [settings, accepted] of [[REQUIRE, '2026-12-01T05:00:00Z'], [{'integ.xeca.require_driver_accepted': 'false'}, null], [undefined, null]]){
+            const state = {link: Object.assign(baseLink(), {driver_accepted_at: accepted}), lines: lines(), stock: {501: [lot(901, 1, 100)]}, settings};
+            const db = fakeDb(state);
+            const r = await shipOut(db, {}, 5, enqueue(db));
+            assert.equal(r.report_no, 1, JSON.stringify(settings));
+            assert.equal(db.shipped.length, 1);
+        }
     });
 });
