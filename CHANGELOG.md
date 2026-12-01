@@ -68,7 +68,6 @@ Gói H (YC3-01, mục 4) — vận đơn chờ đối tác xác nhận. Làm tr�
     (gửi lại sẽ đưa đơn XECA về "Chờ đối tác xác nhận" và gỡ tài xế). Chặng 1 đã xuất kho: vẫn chỉ gửi lại báo xuất kho. Vận đơn đã huỷ
     mà lệnh huỷ chưa tới XECA: gửi lại được.
 - Hàm mới của `xeca.link`: `list_tab`, `tab_counts`, `cancel_rejected`, `reopen_rejected`, `resend_rejected`, `resend_ship_report`.
-
 - Không cần sửa ngoài gói: chỉ dùng hàm có sẵn của Lilog (`tp.order.reset_status` / `cancel`, `wh.inventory.release` / `cancel`).
 - Kiểm thử: `test/test_link_status.js`, `test/test_cancel_rejected.js`; bổ sung `test_handlers.js`, `test_ship_out.js`, `test_worker.js`,
   `test_provider.js`.
