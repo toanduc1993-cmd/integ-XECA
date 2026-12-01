@@ -7,6 +7,7 @@ const linkStatus = require('../lib/link-status');
 const rejected = require('../lib/cancel-rejected');
 const settings = require('../lib/settings');
 const orderDetail = require('../lib/order-detail');
+const shortage = require('../lib/shortage');
 
 /**
  * Lỗi của lib/ship-out.js mang mã ở `message`, câu cho người dùng ở `details` — giao diện chỉ hiện `message`, nên đổi sang câu chữ
@@ -55,6 +56,8 @@ class XecaLink extends Model {
             // XECA chưa nhận báo xuất kho (lý do) — cảnh báo lệch trên màn "Vận đơn gửi XECA".
             driver_accepted_at: {datatype: 'TIMESTAMPTZ', label: 'Tài xế XECA nhận việc lúc'},
             ship_report_error: {datatype: DATATYPES.TEXT, label: 'XECA chưa nhận báo xuất kho (lý do)'},
+            // YCBS-03 Gói J (migration 1796300000000): báo thiếu gần nhất của tài xế XECA ở bước 7 — lib/shortage.js.
+            shortage: {datatype: 'JSONB', label: 'Tài xế báo thiếu ở bước 7'},
         }, db);
     }
 
@@ -66,6 +69,8 @@ class XecaLink extends Model {
             request_outs: auth.CREATE.id, create_from_out: auth.CREATE.id, preview_out: auth.CREATE.id,
             ship_out: auth.SHIP.id, return_diff: auth.SHIP.id, send_lot_update: auth.SHIP.id, print_tokhai: auth.SHIP.id,
             resend_ship_report: auth.SHIP.id,
+            // YCBS-03 Gói J: thủ kho kho tổng (quyền xuất kho XECA, được gán chủ hàng và kho nguồn).
+            approve_shortage: auth.SHIP.id, decline_shortage: auth.SHIP.id,
             // YCBS-03 Gói H (quyết định 7): quyền tạo yêu cầu XECA + kiểm chủ hàng; hàm của Lilog tự kiểm quyền đổi trạng thái.
             list_tab: auth.VIEW.id, tab_counts: auth.VIEW.id, order_detail: auth.VIEW.id,
             cancel_rejected: auth.CREATE.id, reopen_rejected: auth.CREATE.id, resend_rejected: auth.CREATE.id,
@@ -184,7 +189,9 @@ class XecaLink extends Model {
             require_driver: requireDriver,
             driver_wait: requireDriver && r.leg === 1 && !r.driver_accepted_at && !linkStatus.shipReported(r),
             ship_report_pending: linkStatus.shipReportPending(r),
-            can_resend: !linkStatus.resendBlock(r, r.tp_order_status)}));
+            can_resend: !linkStatus.resendBlock(r, r.tp_order_status),
+            // Gói J: báo thiếu của tài xế XECA ở bước 7.
+            shortage_pending: shortage.isPending(r), shortage_label: shortage.label(r)}));
     }
 
     /** Chi tiết đơn hàng của một dòng (chỉ đọc, quyền xem — lib/order-detail.js; YCBS-03 Gói I mục 4 kéo lên đợt 1). */
@@ -207,6 +214,10 @@ class XecaLink extends Model {
              WHERE true${extra} GROUP BY k.xeca_status, o.status`, params)).rows;
         const out = {waiting: 0, rejected: 0, confirmed: 0, other: 0};
         for (const r of rows) out[linkStatus.tabOf(r.xeca_status, r.order_status)] += r.n;
+        // Gói J: số đơn tài xế báo thiếu đang chờ thủ kho duyệt (hiện nổi trên thẻ "Đã xác nhận").
+        out.shortage_pending = (await this.pool.query(
+            `SELECT count(*)::int AS n FROM xeca_link k WHERE k.shortage->>'state' = 'pending'
+               AND (k.shortage->>'report_no')::int = COALESCE(k.shipped_report_no, 0)${extra}`, params)).rows[0].n;
         return out;
     }
 
@@ -228,6 +239,55 @@ class XecaLink extends Model {
         const a = args || {};
         const id = await this._check_ship(a.tp_order);
         return rejected.resendRejected(this.db, this.context, id, a.reason, (db, tp, opts) => require('../worker').resend(db, tp, opts));
+    }
+
+    // ─── YCBS-03 Gói J — tài xế báo thiếu ở bước 7 ───────────────────────────────────────────
+
+    /** Báo thiếu đang chờ duyệt + kiểm người bấm được gán kho nguồn (kho tổng) của phiếu chuyển kho. */
+    async _pending_shortage(tpOrderId){
+        const id = await this._check_ship(tpOrderId);
+        const {link, inv} = await readable(shipOut.loadLink(this.db, id));
+        if (!shortage.isPending(link)) throw new Error('Không có báo thiếu chờ duyệt cho vận đơn này (đã xử lý hoặc Lilog đã có lần báo xuất kho mới)');
+        // Như Lilog kiểm khi xuất kho (wh.inventory._check_permission): quyền "Gắn tất cả các kho" coi như được gán mọi kho.
+        const assigned = this._user_can('wh_all_warehouse') || (await this.pool.query('SELECT 1 FROM wh_warehouse_user WHERE party = $1 AND warehouse = $2 LIMIT 1',
+            [this.user.party_id, inv.source])).rowCount > 0;
+        if (!assigned){
+            const wh = (await this.pool.query('SELECT code, name FROM wh_warehouse WHERE id = $1', [inv.source])).rows[0] || {};
+            throw new Error(`Bạn chưa được gán kho ${wh.code || inv.source}${wh.name ? ` (${wh.name})` : ''} — chỉ thủ kho của kho tổng xuất hàng mới duyệt được`);
+        }
+        return {id, link, inv};
+    }
+
+    /** "Duyệt nhập lại": nhập lại phần chênh tài xế báo (dưới tài khoản thủ kho), báo XECA lần báo xuất kho mới. */
+    async approve_shortage(tpOrderId){
+        const {id, link, inv} = await this._pending_shortage(tpOrderId);
+        const rec = link.shortage;
+        const pl = shortage.plan(link, await shipOut.originLines(this.db, inv.id), rec);
+        if (pl.errors.length) throw new Error(pl.errors.join('; '));
+        const r = await readable(shortage.apply(this.db, this.context, id, pl.items,
+            {enqueue: job => require('../worker').enqueue(this.db, job), report: !rec.all_zero}));
+        Object.assign(rec, {state: shortage.STATE.RETURNED, receipt: r.receipt || null, returned_at: new Date().toISOString(), returned_by: this.user.username});
+        await shortage.save(this.db, id, rec);
+        await this.db.getModel('tp.order.history', this.context).write({tporder: id, category: 'xeca', who: this.user.username,
+            action: 'XECA: thủ kho duyệt nhập lại phần chênh tài xế báo thiếu', info: {receipt: r.receipt, report_no: r.report_no, lines: rec.lines}});
+        return {ok: true, receipt: r.receipt, report_no: r.report_no, all_zero: !!rec.all_zero};
+    }
+
+    /** "Không đồng ý": {tp_order, reason} — lý do bắt buộc; báo XECA mở khoá nhận hàng (tài xế, nhóm XECA, BTCOM được báo). */
+    async decline_shortage(args){
+        const a = args || {};
+        const reason = String(a.reason || '').trim();
+        if (!reason) throw new Error('Phải nhập lý do không đồng ý');
+        if (reason.length > shortage.REASON_MAX) throw new Error(`Lý do tối đa ${shortage.REASON_MAX} ký tự`);
+        const {id, link} = await this._pending_shortage(a.tp_order);
+        const rec = Object.assign(link.shortage, {state: shortage.STATE.DECLINED, declined_reason: reason, declined_by: this.user.username,
+            declined_at: new Date().toISOString()});
+        await shortage.save(this.db, id, rec);
+        await this.db.getModel('tp.order.history', this.context).write({tporder: id, category: 'xeca', who: this.user.username,
+            action: 'XECA: thủ kho không đồng ý số tài xế báo thiếu', info: {reason, lines: rec.lines}});
+        await require('../worker').enqueue(this.db, {kind: 'shortage_declined', tp_order: id, report_no: rec.report_no, reason, by: this.user.username},
+            `declined-${rec.report_no}-${Date.now()}`);
+        return {ok: true};
     }
 
     // ─── b7 — thủ kho kho tổng (lib/ship-out.js) ──────────────────────────────────────────────
@@ -277,8 +337,13 @@ class XecaLink extends Model {
         const provider = await require('../lib/push').getProvider(this.db);
         if (!provider) throw new Error('Chưa có Service Provider xeca-khovan');
         try {
-            return await provider.tokhai({source_id: String(id), printed_by: this.user.username,
+            const out = await provider.tokhai({source_id: String(id), printed_by: this.user.username,
                 reprint: !!a.reprint, reason: a.reason || undefined});
+            // Gói J: in được tờ khai mới sau khi nhập lại phần thiếu -> hết nhãn "in tờ khai mới".
+            if (link.shortage && link.shortage.state === shortage.STATE.RETURNED && Number(link.shortage.report_no) < Number(link.shipped_report_no)){
+                await shortage.save(this.db, id, Object.assign(link.shortage, {state: shortage.STATE.DONE, tokhai_no: out && out.no}));
+            }
+            return out;
         } catch (e){
             // Hiện nguyên lý do cho thủ kho (xe không rời kho khi chưa có tờ khai — YCBS-01 §5.3).
             throw new Error(`Không cấp được tờ khai: ${[e.code || e.message].concat(e.details || []).join('; ')}`);

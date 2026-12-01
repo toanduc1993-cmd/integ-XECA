@@ -83,6 +83,24 @@ Gói G việc 5 — lệnh **chỉ đọc** `scripts/xuat-ban-ke.js` xuất hai 
 `BEGIN READ ONLY`. Tệp CSV UTF-8 có BOM, mở bằng Excel; chỉ dùng thư viện chuẩn của Node và `pg` của Lilog — chạy trên Linux và Mac,
 không khai thêm thư viện. Hướng dẫn chạy: README. Kiểm thử `test/test_ban_ke.js`.
 
+Gói J (YC3-10, mục 8) — tài xế XECA báo thiếu ở bước 7 thì Lilog cập nhật (đặc tả `SPEC-ycbs03-goi-J-bao-thieu-buoc-7.md`).
+
+- **Migration mới** `migrations/1796300000000_integ-xeca-ycbs03-goi-j.js` (chỉ DDL): `xeca_link.shortage` (JSONB).
+- **Sự kiện mới nhận:** `transport_request.pickup_shortage` (lần báo xuất kho đang đối chiếu, dòng thiếu có số đã xuất / thực nhận,
+  ảnh, mọi dòng bằng 0).
+- **Cấu hình mới** `integ.xeca.pickup_shortage_mode` = `off` (mặc định: ghi lịch sử, báo thủ kho, nhập lại tay) / `approve` (thủ kho "Duyệt nhập lại"
+  hoặc "Không đồng ý") / `auto` (tự nhập lại dưới tài khoản dịch vụ). Đặt giống `xeca-khovan.lilog.pickup_shortage_events` của XECA.
+- Nhập lại luôn qua `returnDiff` có sẵn; **chống nhập trùng ba lớp**: theo lần báo xuất kho, theo số đã nhập lại tích luỹ, theo phiếu nhập trả
+  `XECA-NL-<vận đơn>-<n+1>` (làm nốt khi lần trước dừng giữa chừng). `lib/shortage.js`.
+- Màn "Vận đơn gửi XECA": số "N chờ duyệt nhập lại" trên thẻ Đã xác nhận; khung so sánh đã xuất / tài xế báo / sẽ nhập lại theo mặt hàng và lô, ảnh,
+  nút "Duyệt nhập lại", "Không đồng ý" (quyền `integ_xeca_ship`, được gán chủ hàng và kho tổng); nhãn tới khi in tờ khai mới. Hàm mới
+  `xeca.link.approve_shortage`, `decline_shortage`. Thủ kho nhận chuông.
+- **Gửi sang XECA mới:** `transport_request.shortage_declined` (thủ kho không đồng ý, lý do bắt buộc) qua cổng nhận yêu cầu của XECA.
+- **Sửa lỗi có sẵn:** "Gửi lại" của đơn chặng 1 đã xuất kho mà vận đơn đã huỷ nay gửi lại lệnh huỷ (trước đây gửi lại báo xuất kho).
+- **Thứ tự phát hành:** XECA Kho vận (nhận `shortage_declined`) trước gói. Thứ tự bật thiết lập: ghi chú phát hành J.3.
+- Kiểm thử `test/test_shortage.js` (ba lớp chống trùng, gửi ba lần, chế độ, quyền) và `test/test_shortage_path.js` (đi đường thật qua cổng nhận sự kiện,
+  6 tệp mẫu `test/fixtures/goi-j/` dùng chung với XECA); bổ sung `test_worker.js`, `test_link_status.js`.
+
 ## v1.0.0 — 2026-11-26
 
 Tách module `integ-xeca` khỏi Lilog thành gói (SPEC-integ-xeca-tach-goi). Không đổi nghiệp vụ.

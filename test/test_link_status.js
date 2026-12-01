@@ -68,7 +68,10 @@ describe('YCBS-03 Gói H — model xeca.link: danh sách theo thẻ, số đếm
         const {m, calls} = model(() => [{xeca_status: 'waiting_confirm', order_status: 20, n: 2}, {xeca_status: 'rejected', order_status: 20, n: 1},
             {xeca_status: 'confirmed', order_status: 20, n: 3}, {xeca_status: 'closed', order_status: 30, n: 4}, {xeca_status: null, order_status: 1, n: 1},
             {xeca_status: 'cancelled', order_status: 99, n: 2}, {xeca_status: 'rejected', order_status: 99, n: 5}]);
-        assert.deepEqual(await m.tab_counts({filter: '2'}), {waiting: 2, rejected: 1, confirmed: 7, other: 8});
+        const c = await m.tab_counts({filter: '2'});
+        assert.deepEqual([c.waiting, c.rejected, c.confirmed, c.other], [2, 1, 7, 8]);
+        // Gói J: số đơn tài xế báo thiếu chờ duyệt, cùng bộ lọc.
+        assert.match(calls[1].sql, /shortage->>'state' = 'pending'[\s\S]*AND k\.leg = \$1/);
         assert.match(calls[0].sql, /AND k\.leg = \$1/);
         assert.deepEqual(calls[0].params, [2]);
     });
