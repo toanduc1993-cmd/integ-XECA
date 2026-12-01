@@ -89,3 +89,31 @@ describe('YCBS-03 Gói H — model xeca.link: danh sách theo thẻ, số đếm
         await assert.rejects(m.resend(8), /Gửi lại không sửa/);
     });
 });
+
+describe('YCBS-03 Gói H (phương án A) — cờ dòng: chờ tài xế XECA nhận việc, lệch kho', () => {
+    const shipped = {leg: 1, shipped_report_no: 1, shipped_lines: [{source_line_id: '11', lot: 'A', qty: 3}]};
+    it('should flag a shipped leg-1 order whose stock report XECA has not taken', () => {
+        assert.equal(S.shipReportPending(Object.assign({ship_report_error: 'LOCKED'}, shipped)), true);
+        assert.equal(S.shipReportPending(Object.assign({ship_report_error: 'LOCKED'}, shipped, {shipped_lines: []})), false);
+        assert.equal(S.shipReportPending(shipped), false);
+    });
+
+    function model(rows, setting){
+        const m = Object.create(require('../models/xeca.link').prototype);
+        m.pool = {query: async sql => (/FROM res_setting/.test(sql) ? {rowCount: setting ? 1 : 0, rows: setting ? [{_value: setting}] : []} : {rows: rows(sql)})};
+        return {m};
+    }
+
+    it('should flag rows: waiting for the XECA driver (setting on), stock report not taken', async () => {
+        const rows = () => [
+            {tp_order: 1, leg: 1, xeca_status: 'hn_assigned', xeca_request_id: 'r', tp_order_status: 20, shipped_report_no: 0},
+            {tp_order: 2, leg: 1, xeca_status: 'hn_accepted', xeca_request_id: 'r', tp_order_status: 20, shipped_report_no: 0, driver_accepted_at: '2026-12-01T03:00:00Z'},
+            Object.assign({tp_order: 3, xeca_status: 'scheduled', xeca_request_id: 'r', tp_order_status: 20, ship_report_error: 'BÁO XUẤT KHO: LOCKED'}, shipped),
+        ];
+        const on = await model(rows, 'true').m.list_tab({tab: 'confirmed'});
+        assert.deepEqual(on.map(r => [r.tp_order, r.require_driver, r.driver_wait, r.ship_report_pending]),
+            [[1, true, true, false], [2, true, false, false], [3, true, false, true]]);
+        const off = await model(rows, 'false').m.list_tab({tab: 'confirmed'});
+        assert.deepEqual(off.map(r => [r.require_driver, r.driver_wait]), [[false, false], [false, false], [false, false]]);
+    });
+});

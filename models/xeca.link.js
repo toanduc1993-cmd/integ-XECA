@@ -5,6 +5,7 @@ const request = require('../lib/create-request');
 const shipOut = require('../lib/ship-out');
 const linkStatus = require('../lib/link-status');
 const rejected = require('../lib/cancel-rejected');
+const settings = require('../lib/settings');
 
 /**
  * Lỗi của lib/ship-out.js mang mã ở `message`, câu cho người dùng ở `details` — giao diện chỉ hiện `message`, nên đổi sang câu chữ
@@ -49,6 +50,10 @@ class XecaLink extends Model {
             accepted_at: {datatype: 'TIMESTAMPTZ', label: 'Đối tác xác nhận lúc'},
             rejected_at: {datatype: 'TIMESTAMPTZ', label: 'Đối tác từ chối lúc'},
             reject_reason: {datatype: DATATYPES.TEXT, label: 'Lý do đối tác từ chối'},
+            // Bước 4.3, phương án A: tài xế XECA nhận việc (b6) — chặn "Xuất kho XECA" khi bật integ.xeca.require_driver_accepted;
+            // XECA chưa nhận báo xuất kho (lý do) — cảnh báo lệch trên màn "Vận đơn gửi XECA".
+            driver_accepted_at: {datatype: 'TIMESTAMPTZ', label: 'Tài xế XECA nhận việc lúc'},
+            ship_report_error: {datatype: DATATYPES.TEXT, label: 'XECA chưa nhận báo xuất kho (lý do)'},
         }, db);
     }
 
@@ -59,6 +64,7 @@ class XecaLink extends Model {
             create_request: auth.CREATE.id, continue_request: auth.CREATE.id,
             request_outs: auth.CREATE.id, create_from_out: auth.CREATE.id, preview_out: auth.CREATE.id,
             ship_out: auth.SHIP.id, return_diff: auth.SHIP.id, send_lot_update: auth.SHIP.id, print_tokhai: auth.SHIP.id,
+            resend_ship_report: auth.SHIP.id,
             // YCBS-03 Gói H (quyết định 7): quyền tạo yêu cầu XECA + kiểm chủ hàng; hàm của Lilog tự kiểm quyền đổi trạng thái.
             list_tab: auth.VIEW.id, tab_counts: auth.VIEW.id,
             cancel_rejected: auth.CREATE.id, reopen_rejected: auth.CREATE.id, resend_rejected: auth.CREATE.id,
@@ -75,6 +81,18 @@ class XecaLink extends Model {
         if (link && link.xeca_status === linkStatus.REJECTED) throw new Error('Đối tác đã từ chối — dùng "Gửi lại không sửa" (nhập lý do) hoặc "Sửa và gửi lại"');
         await require('../worker').resend(this.db, parseInt(tpOrderId, 10));
         return {ok: true};
+    }
+
+    /**
+     * "Gửi lại báo xuất kho" (thủ kho — quyền xuất kho): Lilog đã xuất kho nhưng XECA chưa nhận báo (vd xuất trước khi tài xế XECA
+     * nhận việc). Gửi lần báo mới nhất; XECA nhận khi đơn đã ở bước 6. Không xuất thêm, không đổi tồn kho.
+     */
+    async resend_ship_report(tpOrderId){
+        const id = await this._check_ship(tpOrderId);
+        const {link} = await readable(shipOut.loadLink(this.db, id));
+        if (!linkStatus.shipReported(link)) throw new Error('Chưa "Xuất kho XECA" — chưa có báo xuất kho để gửi lại');
+        await require('../worker').enqueue(this.db, {kind: 'stock_shipped', tp_order: id, report_no: Number(link.shipped_report_no)}, `manual-${Date.now()}`);
+        return {ok: true, report_no: Number(link.shipped_report_no)};
     }
 
     /** Dữ liệu cho form tạo yêu cầu theo chặng (1 | 2). */
@@ -151,9 +169,14 @@ class XecaLink extends Model {
              LEFT JOIN xeca_hub h ON h.warehouse = CASE WHEN k.leg = 1 THEN i.destination ELSE i.source END
              WHERE ${w.sql}${extra}
              ORDER BY k.updated_at DESC NULLS LAST LIMIT 200`, params)).rows;
+        const requireDriver = await settings.readBool(this, settings.KEYS.REQUIRE_DRIVER);
         return rows.map(r => Object.assign(r, {tab, status_text: linkStatus.statusText(r.xeca_status, r.partner),
             // Huỷ dừng giữa chừng (§10 c): vận đơn đã huỷ mà còn giữ lô — hiện cảnh báo + nút "Huỷ" làm tiếp.
-            cancel_unfinished: r.tp_order_status === rejected.TP.CANCELLED && r.has_held}));
+            cancel_unfinished: r.tp_order_status === rejected.TP.CANCELLED && r.has_held,
+            // Bước 4.3 (phương án A): chờ tài xế XECA nhận việc thay cho nút "Xuất kho XECA" (khi bật thiết lập); lệch kho.
+            require_driver: requireDriver,
+            driver_wait: requireDriver && r.leg === 1 && !r.driver_accepted_at && !linkStatus.shipReported(r),
+            ship_report_pending: linkStatus.shipReportPending(r)}));
     }
 
     /** Số đếm từng thẻ (cùng bộ lọc với danh sách): {waiting, rejected, confirmed, other}. */

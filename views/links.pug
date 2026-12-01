@@ -48,12 +48,19 @@ block main
                 span.kt-font-muted(v-if="r.rejected_at")  · {{fmt(r.rejected_at)}}
               div.kt-font-muted(v-else-if="r.reject_reason && r.xeca_status === 'waiting_confirm'", style="font-size:12px;") Lần trước bị từ chối: {{r.reject_reason}}
               div.kt-font-muted(v-else-if="r.accepted_at && r.tab === 'confirmed'", style="font-size:12px;") Xác nhận {{fmt(r.accepted_at)}}
+              div.kt-font-muted(v-if="r.leg === 1 && r.driver_accepted_at && r.tab === 'confirmed'", style="font-size:12px;") Tài xế XECA nhận việc {{fmt(r.driver_accepted_at)}}
               div.kt-font-danger(v-if="r.cancel_unfinished", style="font-size:12px;") Còn giữ lô — bấm "Huỷ" để nhả
             td(style="white-space:nowrap; font-size:12px;")
               span(v-if="r.leg === 1 && reported(r)") Đã xuất (lần {{r.shipped_report_no}})
                 br
                 span.kt-font-muted {{fmt(r.last_shipped_at)}}
               span.kt-font-muted(v-else-if="r.leg === 1") Chưa xuất
+              //- Lệch kho (bước 4.3): Lilog đã trừ tồn, XECA chưa nhận báo xuất kho — gửi lại sau khi tài xế XECA nhận việc.
+              div.kt-font-danger(v-if="r.ship_report_pending", style="white-space:normal; max-width:260px;")
+                b Đã xuất kho trên Lilog, XECA chưa nhận báo xuất kho
+                div Lý do: {{r.ship_report_error}}
+                button.btn.btn-sm.btn-warning.mt-1(@click="resendShipReport(r)", :disabled="busy",
+                  title="Gửi lại lần báo xuất kho mới nhất. XECA nhận khi tài xế XECA đã nhận việc (bước 6). Không xuất thêm, tồn kho không đổi") Gửi lại báo xuất kho
             td.kt-font-danger(style="max-width:320px; font-size:12px;") {{r.last_error}}
             td {{fmt(r.updated_at)}}
             td(style="white-space:nowrap;")
@@ -70,10 +77,12 @@ block main
               button.btn.btn-sm.btn-outline-warning.mr-1(v-if="r.leg === 1 && r.tab === 'confirmed'", @click="closeShortage(r)") Chốt chênh lệch
               //- Xuất kho / in tờ khai chỉ khi đối tác đã xác nhận (Gói H §3.4 — máy chủ cũng chặn).
               template(v-if="r.leg === 1 && r.xeca_request_id && r.tab === 'confirmed'")
-                template(v-if="!reported(r)")
+                //- Bật integ.xeca.require_driver_accepted: chưa có tài xế XECA nhận việc thì không có nút (máy chủ cũng chặn).
+                span.kt-font-warning.kt-font-bold(v-if="!reported(r) && r.driver_wait", style="font-size:12px;") Chờ tài xế XECA nhận việc
+                template(v-else-if="!reported(r)")
                   button.btn.btn-sm.btn-success.mr-1(@click="shipOut(r)", :disabled="busy",
                     title="Xuất phiếu chuyển kho theo FEFO trên kho tổng, báo XECA. XECA chỉ nhận báo xuất kho khi tài xế XECA đã nhận việc (bước 6)") Xuất kho XECA
-                  div.kt-font-muted(style="font-size:11px; white-space:normal;") Bấm khi tài xế XECA đã nhận việc
+                  div.kt-font-muted(v-if="!r.require_driver", style="font-size:11px; white-space:normal;") Bấm khi tài xế XECA đã nhận việc
                 template(v-else)
                   button.btn.btn-sm.btn-brand.mr-1(@click="printTokhai(r)", title="XECA cấp số và trả bản in 02 liên") In tờ khai
                   button.btn.btn-sm.btn-outline-brand.mr-1(@click="toggleDiff(r)", title="Tài xế báo chênh lệch: nhập lại kho tổng phần chênh từng lô") Nhập lại phần chênh
@@ -163,6 +172,14 @@ block script
           var vm = this;
           vm.call('xeca.link', 'resend', [r.tp_order]).then(function(){ toastr.success('Đã xếp hàng gửi lại'); setTimeout(vm.load, 2000); })
             .catch(function(e){ toastr.error(e.message); });
+        },
+        resendShipReport: function(r){
+          var vm = this;
+          vm.busy = true;
+          vm.call('xeca.link', 'resend_ship_report', [r.tp_order]).then(function(x){
+            toastr.success('Đã xếp hàng gửi lại báo xuất kho lần ' + x.report_no);
+            setTimeout(vm.load, 3000);
+          }).catch(function(e){ toastr.error(e.message); }).then(function(){ vm.busy = false; });
         },
         continueRequest: function(r){
           var vm = this;

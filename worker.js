@@ -25,6 +25,11 @@ function listen(db){
         await push.saveError(db, job.data.tp_order, Object.assign(new Error(err.message), {
             code: `(${tag}) ${err.code || err.message}`, details: err.details,
         })).catch(() => {});
+        // Báo xuất kho chưa tới XECA (mạng / XECA lỗi): cảnh báo lệch kho cho tới khi gửi được (YCBS-03 Gói H).
+        if (job.data.kind === 'stock_shipped'){
+            await push.saveShipReportError(db, job.data.tp_order, Object.assign(new Error(err.message), {
+                code: `(${tag}) ${err.code || err.message}`, details: err.details})).catch(() => {});
+        }
     });
 
     db.on('tp.order:update', async data => {

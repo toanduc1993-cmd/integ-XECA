@@ -288,7 +288,7 @@ describe('YCBS-03 Gói H — ghi thời điểm xác nhận / từ chối và l�
         const e = env('transport_request.rejected', {leg: 2, step: 15, status: 'rejected', reason: 'Kho không đủ xe', occurred_at: '2026-12-01T03:00:00Z'});
         assert.deepEqual(await handleEvent(db, e), {status: 'done'});
         const u = finalUpdate(db);
-        assert.deepEqual(u.params, [5, 1, 'rejected', false, true, '2026-12-01T03:00:00Z', 'Kho không đủ xe']);
+        assert.deepEqual(u.params, [5, 1, 'rejected', false, true, '2026-12-01T03:00:00Z', 'Kho không đủ xe', null]);
         assert.match(u.sql, /accepted_at = CASE WHEN \$4 THEN \$6::timestamptz ELSE accepted_at END/);
     });
 
@@ -297,7 +297,62 @@ describe('YCBS-03 Gói H — ghi thời điểm xác nhận / từ chối và l�
         const db = fakeDb([['SELECT * FROM xeca_link', link2]]);
         await handleEvent(db, env('transport_request.accepted', {leg: 2, step: 15, status: 'confirmed', occurred_at: '2026-12-01T04:00:00Z'}));
         const u = finalUpdate(db);
-        assert.deepEqual(u.params.slice(2), ['confirmed', true, false, '2026-12-01T04:00:00Z', null]);
+        assert.deepEqual(u.params.slice(2), ['confirmed', true, false, '2026-12-01T04:00:00Z', null, null]);
         assert.match(u.sql, /reject_reason = CASE WHEN \$5 THEN \$7 ELSE reject_reason END/, 'không xoá lý do lần trước');
+    });
+});
+
+describe('YCBS-03 Gói H (bước 4.3, phương án A) — tài xế XECA nhận việc / bị gỡ', () => {
+    const finalUpdate = db => db.calls.find(c => /UPDATE xeca_link SET last_seq/.test(c.sql));
+    function stub(t, seen){
+        t.mock.method(Handler.prototype, 'init', async function(){
+            this.TpOrder = {findById: async id => ({id, status: TP.READY})};
+            this.history = async (action, info) => { seen.push(['history', action, info]); };
+            this.notify = async m => { seen.push(['notify', m]); };
+            return this;
+        });
+    }
+
+    it('should accept both event types, store driver_accepted_at, clear it on release', async t => {
+        const seen = [];
+        stub(t, seen);
+        const link = [{tp_order: 5, inventory: 9, leg: 1, last_seq: 1}];
+        const db = fakeDb([['SELECT * FROM xeca_link', link]]);
+        await handleEvent(db, env('transport_request.driver_accepted', {step: 6, seq: 2, status: 'hn_accepted', actor: 'taixe.xeca', occurred_at: '2026-12-01T05:00:00Z'}));
+        const u = finalUpdate(db);
+        assert.deepEqual([u.params[2], u.params[5], u.params[7]], ['hn_accepted', '2026-12-01T05:00:00Z', 'accepted']);
+        assert.match(u.sql, /driver_accepted_at = CASE WHEN \$8 = 'accepted' THEN \$6::timestamptz WHEN \$8 = 'released' THEN NULL ELSE driver_accepted_at END/);
+        assert.deepEqual(seen[0], ['history', 'XECA: Tài xế XECA đã nhận việc — thủ kho xuất kho được', {driver: 'taixe.xeca'}]);
+
+        const db2 = fakeDb([['SELECT * FROM xeca_link', link]]);
+        await handleEvent(db2, env('transport_request.driver_released', {step: 5, seq: 2, status: 'hn_assigned'}));
+        assert.equal(finalUpdate(db2).params[7], 'released');
+        assert.match(seen.find(x => x[0] === 'notify')[1], /chờ XECA phân công và tài xế nhận lại/);
+
+        const db3 = fakeDb([['SELECT * FROM xeca_link', link]]);
+        await handleEvent(db3, env('transport_request.accepted', {step: 3, seq: 2, status: 'confirmed'}));
+        assert.equal(finalUpdate(db3).params[7], null, 'sự kiện khác không đổi');
+    });
+
+    it('should resend the stock report when Lilog shipped before b6, as soon as the driver accepts', async t => {
+        const seen = [];
+        stub(t, seen);
+        const jobs = [];
+        const link = [{tp_order: 5, inventory: 9, leg: 1, last_seq: 1, shipped_report_no: 1, shipped_lines: [{source_line_id: '11', lot: 'A', qty: 3}],
+            ship_report_error: 'BÁO XUẤT KHO: LOCKED'}];
+        const db = Object.assign(fakeDb([['SELECT * FROM xeca_link', link]]), {
+            queue: name => ({name}), addJob: async (q, data, opts) => { jobs.push({q: q.name, data, opts}); }});
+        await handleEvent(db, env('transport_request.driver_accepted', {step: 6, seq: 2, status: 'hn_accepted'}));
+        assert.deepEqual(jobs.map(j => [j.q, j.data]), [['xeca-push', {kind: 'stock_shipped', tp_order: 5, report_no: 1}]]);
+        assert.match(jobs[0].opts.jobId, /^xeca-stock_shipped-5-driver-accepted-/);
+
+        // Chưa xuất kho: không có gì để gửi.
+        const none = Object.assign(fakeDb([['SELECT * FROM xeca_link', [Object.assign({}, link[0], {shipped_report_no: 0, shipped_lines: null})]]]), {
+            queue: name => ({name}), addJob: async () => { throw new Error('không được gửi'); }});
+        await handleEvent(none, env('transport_request.driver_accepted', {step: 6, seq: 2, status: 'hn_accepted'}));
+
+        // Hàng đợi lỗi: sự kiện vẫn xong, thủ kho bấm "Gửi lại báo xuất kho".
+        const broken = Object.assign(fakeDb([['SELECT * FROM xeca_link', link]]), {queue: () => { throw new Error('redis'); }});
+        assert.deepEqual(await handleEvent(broken, env('transport_request.driver_accepted', {step: 6, seq: 2, status: 'hn_accepted'})), {status: 'done'});
     });
 });

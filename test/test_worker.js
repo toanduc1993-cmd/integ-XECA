@@ -63,3 +63,23 @@ describe('YCBS-03 Gói H — "Gửi lại không sửa" mang lý do', () => {
         assert.equal(e.payload.reason, 'Đã thống nhất lại');
     });
 });
+
+describe('YCBS-03 Gói H — báo xuất kho chưa tới XECA thì cảnh báo lệch kho', () => {
+    it('should flag ship_report_error when a stock report job fails, not for other jobs', async () => {
+        const {listen} = require('../worker');
+        const run = async data => {
+            const calls = [];
+            let failed;
+            const db = {redis: {}, app: {logger: {error(){}}}, on(){},
+                queue: () => ({process(){}, on(ev, fn){ if (ev === 'failed') failed = fn; }}),
+                pool: {query: async (sql, params) => { calls.push({sql, params}); return {rows: []}; }}};
+            listen(db);
+            await failed({data, attemptsMade: 1, opts: {attempts: 11}}, Object.assign(new Error('XECA HTTP 502'), {code: 'XECA HTTP 502'}));
+            return calls.filter(c => /ship_report_error = \$2/.test(c.sql));
+        };
+        const flagged = await run({kind: 'stock_shipped', tp_order: 5, report_no: 1});
+        assert.equal(flagged.length, 1);
+        assert.match(flagged[0].params[1], /^\(lần 1\/11, sẽ tự thử lại\) XECA HTTP 502/);
+        assert.equal((await run({tp_order: 5})).length, 0);
+    });
+});

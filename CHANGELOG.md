@@ -28,8 +28,9 @@ vào mục này.
 
 Gói H (YC3-01, mục 4) — vận đơn chờ đối tác xác nhận. Làm trọn trong gói dựa trên `xeca_link`, không thêm trạng thái vào mô-đun Vận chuyển.
 
-- **Migration mới** `migrations/1796113476493_integ-xeca-ycbs03-goi-h.js` (chỉ DDL, chạy lại không lỗi): `xeca_link.accepted_at`,
-  `rejected_at`, `reject_reason`; index `xeca_link_xeca_status_index`. Không vá dữ liệu cũ.
+- **Migration mới** `migrations/1796113476493_integ-xeca-ycbs03-goi-h.js` (chạy lại không lỗi): `xeca_link.accepted_at`,
+  `rejected_at`, `reject_reason`, `driver_accepted_at`, `ship_report_error`; index `xeca_link_xeca_status_index`. Vá dữ liệu cũ một câu:
+  đơn chặng 1 đã xuất kho mà lỗi gần nhất là "BÁO XUẤT KHO: …" thì chép sang `ship_report_error` (hiện cảnh báo lệch kho).
 - **Màn "Vận đơn gửi XECA":** bốn thẻ có số đếm — Chờ đối tác xác nhận / Đối tác từ chối / Đã xác nhận (mặc định) / Chưa gửi / đã huỷ;
   tên trạng thái tiếng Việt như XECA (`lib/link-status.js`); lý do và thời điểm từ chối; lý do từ chối lần trước khi đã gửi lại. Vận đơn
   Lilog đã huỷ luôn ở thẻ cuối, kể cả khi XECA chưa nhận sự kiện huỷ.
@@ -38,10 +39,28 @@ Gói H (YC3-01, mục 4) — vận đơn chờ đối tác xác nhận. Làm tr�
 - **Đơn bị từ chối** (`lib/cancel-rejected.js`, quyền `integ_xeca_create` + kiểm chủ hàng): "Huỷ" (về Nháp → huỷ vận đơn → nhả lô đang giữ →
   phiếu do gói tạo thì huỷ cả phiếu; bấm lại làm tiếp bước còn thiếu), "Sửa và gửi lại" (về Nháp, giữ lô, sửa rồi "Thử lại"), "Gửi lại không
   sửa" (bắt buộc lý do, gửi kèm `reason` trong `transport_request.updated`). Nút "Gửi lại" chung không dùng cho đơn bị từ chối.
-- Hàm mới của `xeca.link`: `list_tab`, `tab_counts`, `cancel_rejected`, `reopen_rejected`, `resend_rejected`.
+- **Chỉ xuất kho chặng 1 khi tài xế XECA đã nhận việc** (bước 4.3, phương án A — quyết định 01/12/2026 lần 2):
+  - nhận hai sự kiện mới của XECA: `transport_request.driver_accepted` (b6: ghi `driver_accepted_at`, lịch sử; Lilog đã xuất kho trước
+    đó thì tự gửi lại báo xuất kho) và `transport_request.driver_released` (xoá thời điểm, lịch sử, thông báo). Gửi sửa / huỷ thành công
+    cũng xoá thời điểm;
+  - **cấu hình mới** `integ.xeca.require_driver_accepted`, mặc định `false`. Bật: chưa có tài xế XECA nhận việc thì không có nút
+    "Xuất kho XECA", hiện "Chờ tài xế XECA nhận việc"; máy chủ từ chối (`DRIVER_NOT_ACCEPTED`) trước mọi tác động lên tồn kho. Tắt: như
+    cũ, giữ dòng nhắc;
+  - **lệch kho** (Lilog đã xuất, XECA chưa nhận báo xuất kho): dòng vận đơn hiện cảnh báo "Đã xuất kho trên Lilog, XECA chưa nhận báo
+    xuất kho", lý do (`ship_report_error`), nút "Gửi lại báo xuất kho" (quyền xuất kho; hàm mới `xeca.link.resend_ship_report`);
+  - **làm thêm, đã duyệt 01/12/2026:**
+    - migration chép lỗi "BÁO XUẤT KHO: …" của đơn chặng 1 đã xuất kho sang `ship_report_error` — đơn lệch kho từ trước khi phát hành
+      hiện cảnh báo ngay;
+    - nhận `driver_accepted` cho đơn chặng 1 Lilog đã xuất kho thì tự xếp gửi lại báo xuất kho mới nhất (không xuất thêm; gửi trùng
+      không hại; xếp gửi lỗi thì sự kiện vẫn xong, thủ kho bấm "Gửi lại báo xuất kho").
+  - **Thứ tự bật:** phát hành XECA Kho vận → phát hành gói → bật `xeca-khovan.lilog.driver_events` trên XECA (và chạy lệnh gửi bù) →
+    kiểm Lilog nhận được → bật `integ.xeca.require_driver_accepted`. Gói cũ (1.x) trả 400 cho hai sự kiện mới: không bật phía XECA
+    trước khi cài gói này.
+- Hàm mới của `xeca.link`: `list_tab`, `tab_counts`, `cancel_rejected`, `reopen_rejected`, `resend_rejected`, `resend_ship_report`.
 
 - Không cần sửa ngoài gói: chỉ dùng hàm có sẵn của Lilog (`tp.order.reset_status` / `cancel`, `wh.inventory.release` / `cancel`).
-- Kiểm thử: `test/test_link_status.js`, `test/test_cancel_rejected.js`; bổ sung `test_handlers.js`, `test_ship_out.js`, `test_worker.js`.
+- Kiểm thử: `test/test_link_status.js`, `test/test_cancel_rejected.js`; bổ sung `test_handlers.js`, `test_ship_out.js`, `test_worker.js`,
+  `test_provider.js`.
 
 ## v1.0.0 — 2026-11-26
 

@@ -17,6 +17,7 @@ function fakeDb(state){
     const received = [];
     const route = (sql, params) => {
         if (sql.startsWith('SELECT * FROM xeca_link')) return state.link ? [state.link] : [];
+        if (sql.startsWith('SELECT _value FROM res_setting')) return state.settings && state.settings[params[0]] ? [{_value: state.settings[params[0]]}] : [];
         if (sql.startsWith('SELECT * FROM wh_inventory WHERE')) return [{id: 9, code: 'TRF9', source: 100, owner: 1}];
         if (sql.startsWith('SELECT * FROM wh_inventory_line WHERE inventory')) return state.lines.filter(l => l.inventory === 9);
         if (sql.startsWith('SELECT l.id, l.product')) {
@@ -308,5 +309,30 @@ describe('YCBS-03 Gói H — chưa có xác nhận của đối tác thì không
         const db = fakeDb({link: Object.assign(baseLink(), {xeca_status: 'waiting_confirm', shipped_report_no: 1}), lines: []});
         await assert.rejects(sendLotUpdate(db, 5, enqueue(db)), e => e.code === 'NOT_CONFIRMED');
         await assert.rejects(returnDiff(db, {}, 5, [{source_line_id: '11', lot: 'A', qty: 1}], enqueue(db)), e => e.code === 'NOT_CONFIRMED');
+    });
+});
+
+describe('YCBS-03 Gói H (bước 4.3, phương án A) — chỉ xuất kho khi tài xế XECA đã nhận việc (thiết lập bật)', () => {
+    const lines = () => [{id: 11, inventory: 9, product: 501, unit: 1, status: LINE_STATUS.NEW, qty_base: 3, quantity: 3}];
+    const REQUIRE = {'integ.xeca.require_driver_accepted': 'true'};
+
+    it('should refuse before touching stock when the setting is on and no driver accepted yet', async () => {
+        const state = {link: Object.assign(baseLink(), {xeca_status: 'hn_assigned', xeca_code: 'KV1-261201-00170'}), lines: lines(),
+            stock: {501: [lot(901, 1, 100)]}, settings: REQUIRE};
+        const db = fakeDb(state);
+        await assert.rejects(shipOut(db, {}, 5, enqueue(db)),
+            e => e instanceof ShipOutError && e.code === 'DRIVER_NOT_ACCEPTED' && /^Chờ tài xế XECA nhận việc — .*KV1-261201-00170/.test(e.details[0]));
+        assert.deepEqual([db.shipped.length, db.jobs.length], [0, 0]);
+        assert.ok(!db.calls.some(c => /FROM wh_inventory_line|UPDATE/.test(c.sql)), 'không đọc / ghi dòng phiếu, không đổi tồn');
+    });
+
+    it('should ship once the driver accepted (setting on), and as before when the setting is off', async () => {
+        for (const [settings, accepted] of [[REQUIRE, '2026-12-01T05:00:00Z'], [{'integ.xeca.require_driver_accepted': 'false'}, null], [undefined, null]]){
+            const state = {link: Object.assign(baseLink(), {driver_accepted_at: accepted}), lines: lines(), stock: {501: [lot(901, 1, 100)]}, settings};
+            const db = fakeDb(state);
+            const r = await shipOut(db, {}, 5, enqueue(db));
+            assert.equal(r.report_no, 1, JSON.stringify(settings));
+            assert.equal(db.shipped.length, 1);
+        }
     });
 });

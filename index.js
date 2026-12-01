@@ -35,6 +35,11 @@ root.install = async function(db){
         {id: dropCheck.KEYS.BLOCK, name: 'XECA - Chặn tạo lệnh chặng 2 khi người nhận không hợp lệ',
             description: 'true = không tạo lệnh; false (mặc định) = vẫn tạo, chỉ cảnh báo. Bật sau khi BTCOM sửa xong danh mục khách hàng',
             datatype: 'string', _value: 'false'},
+        // YCBS-03 Gói H (bước 4.3, phương án A): bật SAU khi XECA Kho vận đã bật gửi sự kiện tài xế nhận việc và Lilog đã nhận được.
+        {id: KEYS.REQUIRE_DRIVER, name: 'XECA - Chỉ xuất kho chặng 1 khi tài xế XECA đã nhận việc',
+            description: 'true = ẩn nút "Xuất kho XECA" và từ chối xuất kho cho tới khi XECA báo tài xế đã nhận việc (bước 6); ' +
+                'false (mặc định) = như cũ. Bật theo thứ tự trong ghi chú phát hành YCBS-03 Gói H',
+            datatype: 'string', _value: 'false'},
     ];
     for (const s of settings){
         await Setting.write(Object.assign({}, base, s), {write_only: true});
