@@ -146,19 +146,25 @@ describe('YCBS-03 Gói C — chi tiết đơn hàng trên Lilog: số kiện l�
         }}};
     }
     const row = o => Object.assign({id: 126, quantity: 25, qty_base: 25, order_qty: 25, order_weight: 13, kg_per_base: 0.52, product_code: 'NUOC500',
-        product_name: 'Nước suối 500ml', unit_code: 'CHAI', unit_name: 'Chai', qty_box: 2.09}, o);
+        product_name: 'Nước suối 500ml', unit_code: 'CHAI', unit_name: 'Chai', product: 501, box_product: 2.09, box_family: 1.67}, o);
 
-    it('dòng hiện đúng số Lilog (tổng các dòng tách: 2,09), tổng số kiện, tổng số kiện thực giao', async () => {
+    it('dòng hiện đúng số Lilog (mọi dòng phiếu cùng mặt hàng: 2,09 — mối nối dòng tách có thể mất sau nhập kho), tổng, tổng thực giao', async () => {
         const d = await orderDetail(detailDb({link: {tp_order: 901, leg: 1, inventory: 9, xeca_status: 'hn_accepted', shipped_report_no: 0, handover_packs: 3},
-            rows: [row(), row({id: 127, product_code: 'DAU1L', quantity: 3, qty_base: 36, order_qty: 3, qty_box: 3})]}), 901);
+            rows: [row(), row({id: 127, product: 502, product_code: 'DAU1L', quantity: 3, qty_base: 36, order_qty: 3, box_product: 3, box_family: 3})]}), 901);
         assert.deepEqual(d.lines.map(l => [l.product_code, l.packs, l.missing_pack]), [['NUOC500', '2,09', false], ['DAU1L', '3', false]]);
         assert.deepEqual([d.total.packs, d.total.packs_text, d.total.handover_packs], [5.09, '5,09', 3]);
     });
 
     it('dòng Lilog chưa có số kiện: đánh dấu, không có tổng', async () => {
         const d = await orderDetail(detailDb({link: {tp_order: 901, leg: 1, inventory: 9, shipped_report_no: 0},
-            rows: [row(), row({id: 128, product_code: 'MUOI1', qty_box: null})]}), 901);
+            rows: [row(), row({id: 128, product: 503, product_code: 'MUOI1', box_product: null, box_family: null})]}), 901);
         assert.deepEqual(d.lines.map(l => [l.product_code, l.missing_pack]), [['NUOC500', false], ['MUOI1', true]]);
         assert.deepEqual([d.total.packs, d.total.missing_pack], [null, ['MUOI1']]);
+    });
+
+    it('hai dòng cùng mặt hàng trên vận đơn: theo mối nối dòng gốc (không cộng trùng)', async () => {
+        const d = await orderDetail(detailDb({link: {tp_order: 901, leg: 1, inventory: 9, shipped_report_no: 0},
+            rows: [row({box_family: 1.25}), row({id: 129, box_family: 0.83})]}), 901);
+        assert.deepEqual(d.lines.map(l => l.packs), ['1,25', '0,83']);
     });
 });
