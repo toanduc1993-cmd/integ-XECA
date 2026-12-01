@@ -38,7 +38,7 @@ class XecaLink extends Model {
             read: auth.VIEW.id, resend: auth.MANAGE.id,
             request_options: auth.CREATE.id, request_customers: auth.CREATE.id, request_stock: auth.CREATE.id,
             create_request: auth.CREATE.id, continue_request: auth.CREATE.id,
-            request_outs: auth.CREATE.id, create_from_out: auth.CREATE.id,
+            request_outs: auth.CREATE.id, create_from_out: auth.CREATE.id, preview_out: auth.CREATE.id,
             ship_out: auth.SHIP.id, return_diff: auth.SHIP.id, send_lot_update: auth.SHIP.id, print_tokhai: auth.SHIP.id,
         };
     }
@@ -84,9 +84,14 @@ class XecaLink extends Model {
         return request.listOuts(this, args || {});
     }
 
-    /** b14 — tạo lệnh giao XECA từ một phiếu OUT có sẵn: {inventory, planned_date, notes?, client_ref}. */
+    /** b14 — tạo lệnh giao XECA từ một phiếu OUT có sẵn: {inventory, planned_date, notes?, client_ref, receiver_name?, receiver_phone?}. */
     async create_from_out(data){
         return request.createFromOut(this, data || {});
+    }
+
+    /** b14 — người nhận sẽ dùng và lỗi / cảnh báo khi chọn phiếu OUT (YCBS-03 §2.5): {inventory, receiver_name?, receiver_phone?}. */
+    async preview_out(args){
+        return request.previewOut(this, args || {});
     }
 
     // ─── b7 — thủ kho kho tổng (lib/ship-out.js) ──────────────────────────────────────────────
