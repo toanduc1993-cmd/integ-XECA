@@ -88,10 +88,10 @@ block main
                 //- Bật integ.xeca.require_driver_accepted: chưa có tài xế XECA nhận việc thì không có nút (máy chủ cũng chặn).
                 span.kt-font-warning.kt-font-bold(v-if="!reported(r) && r.driver_wait", style="font-size:12px;") Chờ tài xế XECA nhận việc
                 template(v-else-if="!reported(r)")
-                  //- YCBS-03 Gói C: số kiện gom hàng lẻ (không bắt buộc) — bật integ.xeca.loose_packs_input
-                  input.form-control.form-control-sm.d-inline-block.mr-1(v-if="r.loose_packs_input", type="number", min="0", step="1",
-                    v-model="loose[r.tp_order]", placeholder="Kiện gom lẻ", style="width:110px;",
-                    title="Số kiện gom hàng lẻ (không bắt buộc) — gửi kèm báo xuất kho sang XECA. Để trống: Vận hành XECA nhập trên XECA")
+                  //- YCBS-03 Gói C: "Tổng số kiện thực giao" (số nguyên, không bắt buộc) — bật integ.xeca.handover_packs_input
+                  input.form-control.form-control-sm.d-inline-block.mr-1(v-if="r.handover_packs_input", type="number", min="0", step="1",
+                    v-model="handover[r.tp_order]", placeholder="Tổng số kiện thực giao", style="width:170px;",
+                    title="Tổng số kiện thực giao cho tài xế (số nguyên, không bắt buộc) — gửi kèm báo xuất kho; tài xế đếm theo số này. Để trống: tài xế nhập từng dòng")
                   button.btn.btn-sm.btn-success.mr-1(@click="shipOut(r)", :disabled="busy",
                     title="Xuất phiếu chuyển kho theo FEFO trên kho tổng, báo XECA. XECA chỉ nhận báo xuất kho khi tài xế XECA đã nhận việc (bước 6)") Xuất kho XECA
                   div.kt-font-muted(v-if="!r.require_driver", style="font-size:11px; white-space:normal;") Bấm khi tài xế XECA đã nhận việc
@@ -161,7 +161,7 @@ block main
                         //- YCBS-03 Gói C: "x thùng + y <đơn vị>"; thiếu quy cách đóng gói thì đánh dấu đỏ
                         td(style="white-space:nowrap;")
                           span(v-if="!l.missing_pack") {{l.packs}}
-                          span.kt-font-danger.kt-font-bold(v-else, title="Mặt hàng chưa khai quy cách đóng gói (số đơn vị một thùng) trên Lilog") thiếu quy cách
+                          span.kt-font-danger.kt-font-bold(v-else, title="Dòng phiếu chưa có số kiện (thường do mặt hàng chưa khai quy cách đóng gói lúc lập phiếu)") chưa có số kiện
                         td(v-if="details[r.tp_order].lot_mode", style="font-size:12px;")
                           div(v-for="(x, i) in l.lots", :key="i") Lô {{x.lot || '—'}} · HSD {{fmtDay(x.expired_date)}} · {{num(x.quantity)}}
                           span.kt-font-muted(v-if="!l.lots.length") (chưa có)
@@ -172,7 +172,9 @@ block main
                         th(colspan="3") Tổng
                         th.text-right {{num(details[r.tp_order].total.quantity)}}
                         th.text-right {{num(details[r.tp_order].total.weight)}}
-                        th(style="white-space:nowrap;") {{details[r.tp_order].total.packs_text || '—'}}
+                        th(style="white-space:nowrap;")
+                          span {{details[r.tp_order].total.packs_text || '—'}}
+                          div.kt-font-muted(v-if="details[r.tp_order].total.handover_packs != null", style="font-size:11px; font-weight:normal;") Thực giao: {{details[r.tp_order].total.handover_packs}} kiện
                         th(v-if="details[r.tp_order].lot_mode")
                 .col-lg-4
                   h6.mb-2 Điểm đến
@@ -218,7 +220,7 @@ block script
   script.
     var app = new Vue({
       el: '#vueapp',
-      data: {loose: {}, canShip: #{canShip ? 'true' : 'false'}, canCreate: #{canCreate ? 'true' : 'false'}, canManage: #{canManage ? 'true' : 'false'},
+      data: {handover: {}, canShip: #{canShip ? 'true' : 'false'}, canCreate: #{canCreate ? 'true' : 'false'}, canManage: #{canManage ? 'true' : 'false'},
         rows: [], filter: '', busy: false, diff: null, details: {}, tab: 'confirmed', counts: {waiting: 0, rejected: 0, confirmed: 0, other: 0, shortage_pending: 0},
         tabs: [{key: 'waiting', text: 'Chờ đối tác xác nhận'}, {key: 'rejected', text: 'Đối tác từ chối'},
           {key: 'confirmed', text: 'Đã xác nhận'}, {key: 'other', text: 'Chưa gửi / đã huỷ'}]},
@@ -336,9 +338,9 @@ block script
           var vm = this;
           if (!confirm('Xuất phiếu ' + (r.inventory_code || r.inventory) + ' theo FEFO trên kho tổng và báo XECA?')) return;
           vm.busy = true;
-          var lp = vm.loose[r.tp_order];
+          var hp = vm.handover[r.tp_order];
           var args = [r.tp_order];
-          if (r.loose_packs_input && lp !== undefined && lp !== null && String(lp).trim() !== '') args.push({loose_packs: Number(lp)});
+          if (r.handover_packs_input && hp !== undefined && hp !== null && String(hp).trim() !== '') args.push({handover_packs: Number(hp)});
           vm.call('xeca.link', 'ship_out', args).then(function(x){
             toastr.success('Đã xuất kho, đang báo XECA (' + x.lines.length + ' dòng lô). Bấm "In tờ khai" sau ít giây.');
             vm.load();

@@ -1,0 +1,32 @@
+[
+  {
+    "source_line_id": "300:901",
+    "product_code": "NUOC500",
+    "product_name": "Nước suối 500ml",
+    "unit": "CHAI",
+    "qty": 20,
+    "weight": 10.4,
+    "unit_weight": 0.52,
+    "unit_price": 5000,
+    "pack_size": 12,
+    "qty_box": 2.08,
+    "box_group": "300",
+    "lot": "110",
+    "expired_date": "2027-11-30"
+  },
+  {
+    "source_line_id": "300:902",
+    "product_code": "NUOC500",
+    "product_name": "Nước suối 500ml",
+    "unit": "CHAI",
+    "qty": 5,
+    "weight": 2.6,
+    "unit_weight": 0.52,
+    "unit_price": 5000,
+    "pack_size": 12,
+    "qty_box": 2.08,
+    "box_group": "300",
+    "lot": "125",
+    "expired_date": "2027-05-31"
+  }
+]
