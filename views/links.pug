@@ -35,8 +35,10 @@ block main
             th Cập nhật
             th
         tbody(v-for="r in rows", :key="r.tp_order")
-          tr
+          //- Bấm vào dòng: mở / đóng chi tiết đơn hàng (YCBS-03 Gói I mục 4, kéo lên đợt 1). Cột thao tác không mở chi tiết.
+          tr(@click="toggleDetail(r)", style="cursor:pointer;", :title="details[r.tp_order] ? 'Bấm để đóng chi tiết' : 'Bấm để xem chi tiết đơn hàng'")
             td {{r.tp_order_code || r.tp_order}}
+              i.la.ml-1(:class="details[r.tp_order] ? 'la-angle-up' : 'la-angle-down'")
               div.kt-font-muted(v-if="r.group_code", style="font-size:12px;") Nhóm {{r.group_code}}
             td {{r.leg}}
             td {{r.inventory_code || r.inventory}}
@@ -63,7 +65,7 @@ block main
                   title="Gửi lại lần báo xuất kho mới nhất. XECA nhận khi tài xế XECA đã nhận việc (bước 6). Không xuất thêm, tồn kho không đổi") Gửi lại báo xuất kho
             td.kt-font-danger(style="max-width:320px; font-size:12px;") {{r.last_error}}
             td {{fmt(r.updated_at)}}
-            td(style="white-space:nowrap;")
+            td(style="white-space:nowrap; cursor:default;", @click.stop="")
               //- Đơn bị đối tác từ chối (quyết định 2, 3): Huỷ / Sửa và gửi lại / Gửi lại không sửa (bắt buộc lý do).
               template(v-if="canCreate && r.xeca_status === 'rejected' && r.tp_order_status !== 99")
                 button.btn.btn-sm.btn-danger.mr-1(@click="cancelRejected(r)", :disabled="busy", title="Huỷ vận đơn; nhả lô đang giữ; phiếu do màn Tạo yêu cầu XECA tạo thì huỷ cả phiếu") Huỷ
@@ -91,6 +93,57 @@ block main
                   button.btn.btn-sm.btn-outline-secondary(@click="sendLotUpdate(r)", title="Sau khi sửa lô / hạn dùng trên phiếu") Gửi lại lô / HSD
               div.kt-font-muted(v-if="!canShip && r.leg === 1 && r.xeca_request_id && r.tab === 'confirmed'", style="font-size:12px; white-space:normal;")
                 | Xuất kho, in tờ khai: cần quyền «XECA - Xuất kho, in tờ khai»
+          tr(v-if="details[r.tp_order]")
+            td(colspan="9", style="background:#f7f8fa; padding:12px 25px;")
+              div.kt-font-muted(v-if="details[r.tp_order].loading") Đang tải chi tiết…
+              div.kt-font-danger(v-else-if="details[r.tp_order].error") {{details[r.tp_order].error}}
+              .row(v-else)
+                .col-lg-8
+                  h6.mb-2 Hàng hoá — vận đơn {{details[r.tp_order].code}} · phiếu {{details[r.tp_order].inventory_code}}
+                  table.table.table-sm.table-bordered.mb-0(style="background:#fff;")
+                    thead
+                      tr
+                        th Mã hàng
+                        th Tên hàng
+                        th Đơn vị tính
+                        th.text-right Số lượng
+                        th.text-right Khối lượng (kg)
+                        th(v-if="details[r.tp_order].lot_mode === 'held'") Lô · hạn dùng · số đang giữ
+                        th(v-if="details[r.tp_order].lot_mode === 'shipped'") Lô · hạn dùng · số đã xuất
+                    tbody
+                      tr(v-for="l in details[r.tp_order].lines", :key="l.line")
+                        td {{l.product_code}}
+                        td {{l.product_name}}
+                        td {{l.unit}}
+                        td.text-right {{num(l.quantity)}}
+                        td.text-right {{num(l.weight)}}
+                        td(v-if="details[r.tp_order].lot_mode", style="font-size:12px;")
+                          div(v-for="(x, i) in l.lots", :key="i") Lô {{x.lot || '—'}} · HSD {{fmtDay(x.expired_date)}} · {{num(x.quantity)}}
+                          span.kt-font-muted(v-if="!l.lots.length") (chưa có)
+                      tr(v-if="!details[r.tp_order].lines.length")
+                        td.kt-font-muted(colspan="6") Vận đơn chưa gắn dòng phiếu kho
+                    tfoot
+                      tr
+                        th(colspan="3") Tổng
+                        th.text-right {{num(details[r.tp_order].total.quantity)}}
+                        th.text-right {{num(details[r.tp_order].total.weight)}}
+                        th(v-if="details[r.tp_order].lot_mode")
+                .col-lg-4
+                  h6.mb-2 Điểm đến
+                  template(v-if="details[r.tp_order].destination.kind === 'hub'")
+                    div Kho trung chuyển:
+                      b  {{details[r.tp_order].destination.name}}
+                      span(v-if="details[r.tp_order].destination.partner")  ({{details[r.tp_order].destination.partner}})
+                    div.kt-font-muted(v-if="details[r.tp_order].destination.address") {{details[r.tp_order].destination.address}}
+                    div.mt-1(v-if="details[r.tp_order].destination.receiver_name || details[r.tp_order].destination.receiver_phone")
+                      | Người nhận tại bến: {{details[r.tp_order].destination.receiver_name || '(trống)'}} · {{details[r.tp_order].destination.receiver_phone || '(trống)'}}
+                  template(v-else)
+                    div Bưu điện:
+                      b  {{details[r.tp_order].destination.name}}
+                      span.kt-font-muted(v-if="details[r.tp_order].destination.code")  ({{details[r.tp_order].destination.code}})
+                    div.kt-font-muted {{details[r.tp_order].destination.address || '(chưa có địa chỉ)'}}
+                    div.mt-1 Người nhận: {{details[r.tp_order].destination.receiver_name || '(trống)'}}
+                    div Số điện thoại: {{details[r.tp_order].destination.receiver_phone || '(trống)'}}
           tr(v-if="diff && diff.tp_order === r.tp_order")
             td(colspan="9")
               div.mb-2 Nhập lại kho tổng phần chênh (giữ lô, hạn dùng gốc; ghi nhận ngay). XECA sẽ huỷ tờ khai cũ — in tờ khai mới, thu hồi 02 liên cũ.
@@ -120,7 +173,7 @@ block script
     var app = new Vue({
       el: '#vueapp',
       data: {canShip: #{canShip ? 'true' : 'false'}, canCreate: #{canCreate ? 'true' : 'false'}, canManage: #{canManage ? 'true' : 'false'},
-        rows: [], filter: '', busy: false, diff: null, tab: 'confirmed', counts: {waiting: 0, rejected: 0, confirmed: 0, other: 0},
+        rows: [], filter: '', busy: false, diff: null, details: {}, tab: 'confirmed', counts: {waiting: 0, rejected: 0, confirmed: 0, other: 0},
         tabs: [{key: 'waiting', text: 'Chờ đối tác xác nhận'}, {key: 'rejected', text: 'Đối tác từ chối'},
           {key: 'confirmed', text: 'Đã xác nhận'}, {key: 'other', text: 'Chưa gửi / đã huỷ'}]},
       created: function(){
@@ -133,7 +186,17 @@ block script
           return this.$http.post('#{url("common-model-execute")}', {model: model, method: method, args: args})
             .then(function(res){ if (!res.body.ok) throw new Error(res.body.message); return res.body.result; });
         },
-        setTab: function(t){ this.tab = t; location.hash = t; this.diff = null; this.load(); },
+        setTab: function(t){ this.tab = t; location.hash = t; this.diff = null; this.details = {}; this.load(); },
+        // Chi tiết đơn hàng (chỉ đọc): bấm lại để đóng; mở lại thì tải mới.
+        toggleDetail: function(r){
+          var vm = this;
+          if (vm.details[r.tp_order]){ vm.$delete(vm.details, r.tp_order); return; }
+          vm.$set(vm.details, r.tp_order, {loading: true});
+          vm.call('xeca.link', 'order_detail', [r.tp_order]).then(function(d){ vm.$set(vm.details, r.tp_order, d); })
+            .catch(function(e){ vm.$set(vm.details, r.tp_order, {error: e.message}); });
+        },
+        num: function(n){ return Number(n || 0).toLocaleString('vi-VN', {maximumFractionDigits: 3}); },
+        fmtDay: function(d){ if (!d) return '—'; var p = String(d).slice(0, 10).split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : d; },
         load: function(){
           var vm = this;
           vm.call('xeca.link', 'list_tab', [{tab: vm.tab, filter: vm.filter}])

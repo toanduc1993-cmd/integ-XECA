@@ -69,6 +69,12 @@ Gói H (YC3-01, mục 4) — vận đơn chờ đối tác xác nhận. Làm tr�
     mà lệnh huỷ chưa tới XECA: gửi lại được.
 - Hàm mới của `xeca.link`: `list_tab`, `tab_counts`, `cancel_rejected`, `reopen_rejected`, `resend_rejected`, `resend_ship_report`.
 
+Gói I mục 4 (YC3-05) — kéo lên đợt 1 theo yêu cầu 01/12/2026: **chi tiết đơn hàng** trên màn "Vận đơn gửi XECA". Bấm vào dòng vận đơn
+(bốn thẻ, cả hai chặng) mở phần chi tiết chỉ đọc: mã hàng, tên hàng, đơn vị tính, số lượng, khối lượng, dòng tổng; chặng 2 thêm lô, hạn
+dùng đang giữ; chặng 1 đã xuất kho thêm lô, hạn dùng, số đã xuất; điểm đến (kho trung chuyển và người nhận tại bến, hoặc bưu điện, người
+nhận, số điện thoại). Quyền xem `integ_xeca_view`. Hàm mới `xeca.link.order_detail` (`lib/order-detail.js`). Số kiện chưa làm (Gói C,
+phần còn lại của Gói I). Kiểm thử `test/test_order_detail.js`.
+
 - Không cần sửa ngoài gói: chỉ dùng hàm có sẵn của Lilog (`tp.order.reset_status` / `cancel`, `wh.inventory.release` / `cancel`).
 - Kiểm thử: `test/test_link_status.js`, `test/test_cancel_rejected.js`; bổ sung `test_handlers.js`, `test_ship_out.js`, `test_worker.js`,
   `test_provider.js`.

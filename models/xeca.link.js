@@ -6,6 +6,7 @@ const shipOut = require('../lib/ship-out');
 const linkStatus = require('../lib/link-status');
 const rejected = require('../lib/cancel-rejected');
 const settings = require('../lib/settings');
+const orderDetail = require('../lib/order-detail');
 
 /**
  * Lỗi của lib/ship-out.js mang mã ở `message`, câu cho người dùng ở `details` — giao diện chỉ hiện `message`, nên đổi sang câu chữ
@@ -66,7 +67,7 @@ class XecaLink extends Model {
             ship_out: auth.SHIP.id, return_diff: auth.SHIP.id, send_lot_update: auth.SHIP.id, print_tokhai: auth.SHIP.id,
             resend_ship_report: auth.SHIP.id,
             // YCBS-03 Gói H (quyết định 7): quyền tạo yêu cầu XECA + kiểm chủ hàng; hàm của Lilog tự kiểm quyền đổi trạng thái.
-            list_tab: auth.VIEW.id, tab_counts: auth.VIEW.id,
+            list_tab: auth.VIEW.id, tab_counts: auth.VIEW.id, order_detail: auth.VIEW.id,
             cancel_rejected: auth.CREATE.id, reopen_rejected: auth.CREATE.id, resend_rejected: auth.CREATE.id,
         };
     }
@@ -184,6 +185,16 @@ class XecaLink extends Model {
             driver_wait: requireDriver && r.leg === 1 && !r.driver_accepted_at && !linkStatus.shipReported(r),
             ship_report_pending: linkStatus.shipReportPending(r),
             can_resend: !linkStatus.resendBlock(r, r.tp_order_status)}));
+    }
+
+    /** Chi tiết đơn hàng của một dòng (chỉ đọc, quyền xem — lib/order-detail.js; YCBS-03 Gói I mục 4 kéo lên đợt 1). */
+    async order_detail(tpOrderId){
+        try {
+            return await orderDetail.orderDetail(this.db, tpOrderId);
+        } catch (e){
+            if (e instanceof orderDetail.DetailError) throw new Error(e.message);
+            throw e;
+        }
     }
 
     /** Số đếm từng thẻ (cùng bộ lọc với danh sách): {waiting, rejected, confirmed, other}. */
