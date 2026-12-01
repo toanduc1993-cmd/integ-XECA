@@ -269,3 +269,35 @@ describe('XECA event — chặn sự kiện sau b7 khi chưa xuất kho xong (ch
         await h2.requireShipped();
     });
 });
+
+describe('YCBS-03 Gói H — ghi thời điểm xác nhận / từ chối và lý do vào xeca_link', () => {
+    const link2 = [{tp_order: 5, inventory: 9, leg: 2, last_seq: 0}];
+    function stub(t){
+        t.mock.method(Handler.prototype, 'init', async function(){
+            this.TpOrder = {findById: async id => ({id, status: TP.READY})};
+            this.history = async () => {};
+            this.notify = async () => {};
+            return this;
+        });
+    }
+    const finalUpdate = db => db.calls.find(c => /UPDATE xeca_link SET last_seq/.test(c.sql));
+
+    it('should store rejected_at and the reason on rejected, keeping accepted_at', async t => {
+        stub(t);
+        const db = fakeDb([['SELECT * FROM xeca_link', link2]]);
+        const e = env('transport_request.rejected', {leg: 2, step: 15, status: 'rejected', reason: 'Kho không đủ xe', occurred_at: '2026-12-01T03:00:00Z'});
+        assert.deepEqual(await handleEvent(db, e), {status: 'done'});
+        const u = finalUpdate(db);
+        assert.deepEqual(u.params, [5, 1, 'rejected', false, true, '2026-12-01T03:00:00Z', 'Kho không đủ xe']);
+        assert.match(u.sql, /accepted_at = CASE WHEN \$4 THEN \$6::timestamptz ELSE accepted_at END/);
+    });
+
+    it('should store accepted_at on accepted and keep the previous rejection reason (shown after a resend)', async t => {
+        stub(t);
+        const db = fakeDb([['SELECT * FROM xeca_link', link2]]);
+        await handleEvent(db, env('transport_request.accepted', {leg: 2, step: 15, status: 'confirmed', occurred_at: '2026-12-01T04:00:00Z'}));
+        const u = finalUpdate(db);
+        assert.deepEqual(u.params.slice(2), ['confirmed', true, false, '2026-12-01T04:00:00Z', null]);
+        assert.match(u.sql, /reject_reason = CASE WHEN \$5 THEN \$7 ELSE reject_reason END/, 'không xoá lý do lần trước');
+    });
+});

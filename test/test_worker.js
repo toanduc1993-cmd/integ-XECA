@@ -51,3 +51,15 @@ describe('Worker integ-xeca resend ("Gửi lại")', () => {
         }
     });
 });
+
+describe('YCBS-03 Gói H — "Gửi lại không sửa" mang lý do', () => {
+    it('should put the reason on the job, and the update envelope carries it', async () => {
+        const db = fakeDb({leg: 2, shipped_report_no: 0});
+        await resend(db, 5, {reason: 'Đã thống nhất lại'});
+        assert.deepEqual(db.added[0].data, {tp_order: 5, reason: 'Đã thống nhất lại'});
+        const payload = require('../lib/payload');
+        const e = payload.buildEnvelope('transport_request.updated', {order: {id: 5, code: 'VD5'}, inv: {id: 9, code: 'XK9'}, leg: 2,
+            ownerCode: 'BTCOM', pickup: {name: 'Kho SN'}, drop: {name: 'BĐ'}, lines: [], reason: 'Đã thống nhất lại'});
+        assert.equal(e.payload.reason, 'Đã thống nhất lại');
+    });
+});

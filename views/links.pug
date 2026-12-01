@@ -13,6 +13,13 @@ block subheader
         option(value="2") Chặng 2 (Kho trung chuyển → Bưu điện)
       button.btn.btn-sm.btn-brand(@click="load") Tải lại
 block main
+  //- YCBS-03 Gói H: bốn thẻ theo trạng thái phía XECA (lib/link-status.js); mặc định "Đã xác nhận". Thẻ "Chưa gửi / đã huỷ" không tính
+  //- vào ba thẻ chính. Số đếm cùng bộ lọc chặng / lỗi gửi với danh sách.
+  ul.nav.nav-tabs.nav-tabs-line.mb-0
+    li.nav-item(v-for="t in tabs", :key="t.key")
+      a.nav-link(href="javascript:;", :class="{active: tab === t.key}", @click="setTab(t.key)")
+        | {{t.text}}
+        span.badge.ml-1(:class="t.key === 'rejected' && counts.rejected ? 'badge-danger' : t.key === 'waiting' && counts.waiting ? 'badge-warning' : 'badge-secondary'") {{counts[t.key]}}
   .kt-portlet
     .kt-portlet__body.kt-portlet__body--fit
       table.table.table-striped.table-hover
@@ -34,7 +41,14 @@ block main
             td {{r.leg}}
             td {{r.inventory_code || r.inventory}}
             td {{r.xeca_code}}
-            td {{r.xeca_status}}
+            td(style="max-width:300px;")
+              span(:class="{'kt-font-danger kt-font-bold': r.xeca_status === 'rejected', 'kt-font-warning': r.xeca_status === 'waiting_confirm'}") {{r.status_text}}
+              div(v-if="r.xeca_status === 'rejected'", style="font-size:12px;")
+                | Lý do: {{r.reject_reason || '(không có)'}}
+                span.kt-font-muted(v-if="r.rejected_at")  · {{fmt(r.rejected_at)}}
+              div.kt-font-muted(v-else-if="r.reject_reason && r.xeca_status === 'waiting_confirm'", style="font-size:12px;") Lần trước bị từ chối: {{r.reject_reason}}
+              div.kt-font-muted(v-else-if="r.accepted_at && r.tab === 'confirmed'", style="font-size:12px;") Xác nhận {{fmt(r.accepted_at)}}
+              div.kt-font-danger(v-if="r.cancel_unfinished", style="font-size:12px;") Còn giữ lô — bấm "Huỷ" để nhả
             td(style="white-space:nowrap; font-size:12px;")
               span(v-if="r.leg === 1 && reported(r)") Đã xuất (lần {{r.shipped_report_no}})
                 br
@@ -43,12 +57,23 @@ block main
             td.kt-font-danger(style="max-width:320px; font-size:12px;") {{r.last_error}}
             td {{fmt(r.updated_at)}}
             td(style="white-space:nowrap;")
-              button.btn.btn-sm.btn-brand.mr-1(v-if="r.tp_order_status === 1", @click="continueRequest(r)", title="Vận đơn còn nháp: giữ lô (chặng 2) rồi chuyển Sẵn sàng") Thử lại
-              button.btn.btn-sm.btn-outline-brand.mr-1(v-else, @click="resend(r)") Gửi lại
-              button.btn.btn-sm.btn-outline-warning.mr-1(v-if="r.leg === 1", @click="closeShortage(r)") Chốt chênh lệch
-              template(v-if="r.leg === 1 && r.xeca_request_id")
-                button.btn.btn-sm.btn-success.mr-1(v-if="!reported(r)", @click="shipOut(r)", :disabled="busy",
-                  title="Xuất phiếu chuyển kho theo FEFO trên kho tổng, báo XECA — trước khi tài xế XECA nhận hàng") Xuất kho XECA
+              //- Đơn bị đối tác từ chối (quyết định 2, 3): Huỷ / Sửa và gửi lại / Gửi lại không sửa (bắt buộc lý do).
+              template(v-if="r.xeca_status === 'rejected' && r.tp_order_status !== 99")
+                button.btn.btn-sm.btn-danger.mr-1(@click="cancelRejected(r)", :disabled="busy", title="Huỷ vận đơn; nhả lô đang giữ; phiếu do màn Tạo yêu cầu XECA tạo thì huỷ cả phiếu") Huỷ
+                button.btn.btn-sm.btn-brand.mr-1(v-if="r.tp_order_status === 20", @click="reopenRejected(r)", :disabled="busy", title="Về Nháp (giữ lô), sửa trên form vận đơn rồi bấm Thử lại") Sửa và gửi lại
+                button.btn.btn-sm.btn-brand.mr-1(v-if="r.tp_order_status === 1", @click="continueRequest(r)", title="Đã sửa xong: giữ lô còn thiếu, chuyển Sẵn sàng, gửi lại XECA") Thử lại
+                button.btn.btn-sm.btn-outline-brand.mr-1(v-if="r.tp_order_status === 20", @click="resendRejected(r)", :disabled="busy", title="Gửi lại nguyên vận đơn, bắt buộc lý do") Gửi lại không sửa
+              template(v-else)
+                button.btn.btn-sm.btn-danger.mr-1(v-if="r.cancel_unfinished", @click="cancelRejected(r)", :disabled="busy", title="Lần huỷ trước dừng giữa chừng: nhả lô còn giữ") Huỷ
+                button.btn.btn-sm.btn-brand.mr-1(v-else-if="r.tp_order_status === 1", @click="continueRequest(r)", title="Vận đơn còn nháp: giữ lô (chặng 2) rồi chuyển Sẵn sàng") Thử lại
+                button.btn.btn-sm.btn-outline-brand.mr-1(v-else-if="r.tp_order_status !== 99", @click="resend(r)") Gửi lại
+              button.btn.btn-sm.btn-outline-warning.mr-1(v-if="r.leg === 1 && r.tab === 'confirmed'", @click="closeShortage(r)") Chốt chênh lệch
+              //- Xuất kho / in tờ khai chỉ khi đối tác đã xác nhận (Gói H §3.4 — máy chủ cũng chặn).
+              template(v-if="r.leg === 1 && r.xeca_request_id && r.tab === 'confirmed'")
+                template(v-if="!reported(r)")
+                  button.btn.btn-sm.btn-success.mr-1(@click="shipOut(r)", :disabled="busy",
+                    title="Xuất phiếu chuyển kho theo FEFO trên kho tổng, báo XECA. XECA chỉ nhận báo xuất kho khi tài xế XECA đã nhận việc (bước 6)") Xuất kho XECA
+                  div.kt-font-muted(style="font-size:11px; white-space:normal;") Bấm khi tài xế XECA đã nhận việc
                 template(v-else)
                   button.btn.btn-sm.btn-brand.mr-1(@click="printTokhai(r)", title="XECA cấp số và trả bản in 02 liên") In tờ khai
                   button.btn.btn-sm.btn-outline-brand.mr-1(@click="toggleDiff(r)", title="Tài xế báo chênh lệch: nhập lại kho tổng phần chênh từng lô") Nhập lại phần chênh
@@ -76,25 +101,63 @@ block main
               button.btn.btn-sm.btn-secondary(@click="diff = null") Đóng
         tbody(v-if="!rows.length")
           tr
-            td.kt-font-muted(colspan="9") Chưa có vận đơn nào gửi XECA
+            td.kt-font-muted(colspan="9") Không có vận đơn nào trong thẻ này
 block script
   script.
     var app = new Vue({
       el: '#vueapp',
-      data: {rows: [], filter: '', busy: false, diff: null},
-      created: function(){ this.load(); },
+      data: {
+        rows: [], filter: '', busy: false, diff: null, tab: 'confirmed', counts: {waiting: 0, rejected: 0, confirmed: 0, other: 0},
+        tabs: [{key: 'waiting', text: 'Chờ đối tác xác nhận'}, {key: 'rejected', text: 'Đối tác từ chối'},
+          {key: 'confirmed', text: 'Đã xác nhận'}, {key: 'other', text: 'Chưa gửi / đã huỷ'}]},
+      created: function(){
+        var t = (location.hash || '').replace('#', '');
+        if (this.tabs.some(function(x){ return x.key === t; })) this.tab = t;
+        this.load();
+      },
       methods: {
         call: function(model, method, args){
           return this.$http.post('#{url("common-model-execute")}', {model: model, method: method, args: args})
             .then(function(res){ if (!res.body.ok) throw new Error(res.body.message); return res.body.result; });
         },
+        setTab: function(t){ this.tab = t; location.hash = t; this.diff = null; this.load(); },
         load: function(){
-          var vm = this, d = [];
-          if (vm.filter === 'error') d.push(['xeca_link.last_error', '!=', null]);
-          else if (vm.filter) d.push(['xeca_link.leg', '=', parseInt(vm.filter, 10)]);
-          vm.call('xeca.link', 'search', [d, {limit: 200, orderBy: ['updated_at', 'DESC'], includes: ['tp_order', 'inventory'],
-            fields: ['*', 'tp_order.code', 'tp_order.status', 'inventory.code']}])
+          var vm = this;
+          vm.call('xeca.link', 'list_tab', [{tab: vm.tab, filter: vm.filter}])
             .then(function(r){ vm.rows = r; }).catch(function(e){ toastr.error(e.message); });
+          vm.call('xeca.link', 'tab_counts', [{filter: vm.filter}])
+            .then(function(c){ vm.counts = c; }).catch(function(){});
+        },
+        cancelRejected: function(r){
+          var vm = this;
+          var reason = prompt('Huỷ vận đơn ' + (r.tp_order_code || r.tp_order) + ' (đối tác đã từ chối). Lô đang giữ được nhả; phiếu do màn Tạo yêu cầu XECA tạo thì huỷ cả phiếu, phiếu xuất kho có sẵn thì giữ. Lý do huỷ (không bắt buộc):', '');
+          if (reason === null) return;
+          vm.busy = true;
+          vm.call('xeca.link', 'cancel_rejected', [{tp_order: r.tp_order, reason: reason}]).then(function(x){
+            toastr.success(x.steps.length ? 'Đã huỷ vận đơn' + (x.inventory_kept ? ', nhả lô, giữ phiếu xuất kho' : ', nhả lô, huỷ phiếu') : 'Không còn bước nào cần làm');
+            setTimeout(vm.load, 1500);
+          }).catch(function(e){ toastr.error(e.message); vm.load(); }).then(function(){ vm.busy = false; });
+        },
+        reopenRejected: function(r){
+          var vm = this;
+          if (!confirm('Đưa vận đơn ' + (r.tp_order_code || r.tp_order) + ' về Nháp (giữ lô) để sửa? Sửa xong bấm "Thử lại" để gửi lại XECA.')) return;
+          vm.busy = true;
+          vm.call('xeca.link', 'reopen_rejected', [r.tp_order]).then(function(){
+            toastr.success('Vận đơn đã về Nháp — sửa trên form vận đơn, rồi quay lại bấm "Thử lại"');
+            window.open('#{url("tp-orders-form")}?id=' + r.tp_order, '_blank');
+            vm.load();
+          }).catch(function(e){ toastr.error(e.message); }).then(function(){ vm.busy = false; });
+        },
+        resendRejected: function(r){
+          var vm = this;
+          var reason = prompt('Gửi lại vận đơn ' + (r.tp_order_code || r.tp_order) + ' cho đối tác KHÔNG sửa. Lý do (bắt buộc):', '');
+          if (reason === null) return;
+          if (!reason.trim()){ toastr.warning('Phải nhập lý do'); return; }
+          vm.busy = true;
+          vm.call('xeca.link', 'resend_rejected', [{tp_order: r.tp_order, reason: reason}]).then(function(){
+            toastr.success('Đã gửi lại — đơn về "Chờ đối tác xác nhận"');
+            setTimeout(vm.load, 2000);
+          }).catch(function(e){ toastr.error(e.message); }).then(function(){ vm.busy = false; });
         },
         resend: function(r){
           var vm = this;

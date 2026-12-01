@@ -26,6 +26,23 @@ vào mục này.
 - Không có migration. Không cần sửa ngoài gói.
 - Kiểm thử: `test/test_drop_check.js`; `test/test_payload.js` không còn phụ thuộc múi giờ của tiến trình (commit riêng).
 
+Gói H (YC3-01, mục 4) — vận đơn chờ đối tác xác nhận. Làm trọn trong gói dựa trên `xeca_link`, không thêm trạng thái vào mô-đun Vận chuyển.
+
+- **Migration mới** `migrations/1796113476493_integ-xeca-ycbs03-goi-h.js` (chỉ DDL, chạy lại không lỗi): `xeca_link.accepted_at`,
+  `rejected_at`, `reject_reason`; index `xeca_link_xeca_status_index`. Không vá dữ liệu cũ.
+- **Màn "Vận đơn gửi XECA":** bốn thẻ có số đếm — Chờ đối tác xác nhận / Đối tác từ chối / Đã xác nhận (mặc định) / Chưa gửi / đã huỷ;
+  tên trạng thái tiếng Việt như XECA (`lib/link-status.js`); lý do và thời điểm từ chối; lý do từ chối lần trước khi đã gửi lại. Vận đơn
+  Lilog đã huỷ luôn ở thẻ cuối, kể cả khi XECA chưa nhận sự kiện huỷ.
+- **Chặn "Xuất kho XECA", "In tờ khai"** (cả nhập lại phần chênh, gửi lại lô) khi đối tác chưa xác nhận — trước mọi tác động lên phiếu kho.
+  Lỗi của các thao tác này hiện câu chữ thay cho mã (trước đây hiện "STOCK_SHORT", "LEG"…).
+- **Đơn bị từ chối** (`lib/cancel-rejected.js`, quyền `integ_xeca_create` + kiểm chủ hàng): "Huỷ" (về Nháp → huỷ vận đơn → nhả lô đang giữ →
+  phiếu do gói tạo thì huỷ cả phiếu; bấm lại làm tiếp bước còn thiếu), "Sửa và gửi lại" (về Nháp, giữ lô, sửa rồi "Thử lại"), "Gửi lại không
+  sửa" (bắt buộc lý do, gửi kèm `reason` trong `transport_request.updated`). Nút "Gửi lại" chung không dùng cho đơn bị từ chối.
+- Hàm mới của `xeca.link`: `list_tab`, `tab_counts`, `cancel_rejected`, `reopen_rejected`, `resend_rejected`.
+
+- Không cần sửa ngoài gói: chỉ dùng hàm có sẵn của Lilog (`tp.order.reset_status` / `cancel`, `wh.inventory.release` / `cancel`).
+- Kiểm thử: `test/test_link_status.js`, `test/test_cancel_rejected.js`; bổ sung `test_handlers.js`, `test_ship_out.js`, `test_worker.js`.
+
 ## v1.0.0 — 2026-11-26
 
 Tách module `integ-xeca` khỏi Lilog thành gói (SPEC-integ-xeca-tach-goi). Không đổi nghiệp vụ.

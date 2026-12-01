@@ -69,7 +69,8 @@ function fakeDb(state){
     return db;
 }
 const enqueue = db => async job => { db.jobs.push(job); };
-const baseLink = () => ({tp_order: 5, inventory: 9, leg: 1, xeca_request_id: 'r-1', shipped_report_no: 0});
+// Đối tác đã xác nhận (YCBS-03 Gói H: chưa xác nhận thì không xuất kho / in tờ khai).
+const baseLink = () => ({tp_order: 5, inventory: 9, leg: 1, xeca_request_id: 'r-1', shipped_report_no: 0, xeca_status: 'hn_accepted'});
 
 describe('Xuất kho XECA (b7, SPEC-ycbs01 T8) — FEFO trên cả kho, tách theo vị trí', () => {
     // Hồi quy TRF.2610.0004: hàng không nằm ở vị trí id nhỏ nhất → trước đây "tồn kho không đủ", phiếu xuất dở.
@@ -276,5 +277,36 @@ describe('reportLines', () => {
             {status: LINE_STATUS.NEW, qty_base: 12, batch_id: null, expired_date: null},
         ]}];
         assert.deepEqual(reportLines(groups), [{source_line_id: '11', lot: '7', expired_date: null, qty: 1}]);
+    });
+});
+
+describe('YCBS-03 Gói H — chưa có xác nhận của đối tác thì không xuất kho, không gửi lô, không nhập lại', () => {
+    const lines = () => [{id: 11, inventory: 9, product: 501, status: LINE_STATUS.NEW, unit: 3, quantity: 20, qty_base: 20}];
+    for (const [status, re] of [['waiting_confirm', /^Đối tác chưa xác nhận$/], [null, /^Đối tác chưa xác nhận$/],
+        ['rejected', /^Đối tác đã từ chối: Kho không đủ xe/], ['cancelled', /^Đơn XECA đã huỷ$/]]){
+        it(`should block "Xuất kho XECA" when xeca_status = ${status} and leave stock untouched`, async () => {
+            const state = {link: Object.assign(baseLink(), {xeca_status: status, reject_reason: 'Kho không đủ xe'}), lines: lines(),
+                stock: {501: [lot(901, 1, 100)]}};
+            const db = fakeDb(state);
+            await assert.rejects(shipOut(db, {}, 5, enqueue(db)), e => e instanceof ShipOutError && e.code === 'NOT_CONFIRMED' && re.test([].concat(e.details)[0]));
+            assert.equal(db.shipped.length, 0, 'không xuất kho — tồn kho không đổi');
+            assert.equal(db.jobs.length, 0, 'không báo XECA');
+        });
+    }
+
+    it('should allow every status from confirmed onwards', async () => {
+        for (const status of ['confirmed', 'scheduled', 'hn_assigned', 'hn_accepted']){
+            const state = {link: Object.assign(baseLink(), {xeca_status: status}), lines: lines(), stock: {501: [lot(901, 1, 100)]},
+                batches: {1: {batch_id: 'A'}}};
+            const db = fakeDb(state);
+            await shipOut(db, {}, 5, enqueue(db));
+            assert.equal(db.shipped.length, 1, status);
+        }
+    });
+
+    it('should block "Gửi lại lô / HSD" and "Nhập lại phần chênh" through the same check', async () => {
+        const db = fakeDb({link: Object.assign(baseLink(), {xeca_status: 'waiting_confirm', shipped_report_no: 1}), lines: []});
+        await assert.rejects(sendLotUpdate(db, 5, enqueue(db)), e => e.code === 'NOT_CONFIRMED');
+        await assert.rejects(returnDiff(db, {}, 5, [{source_line_id: '11', lot: 'A', qty: 1}], enqueue(db)), e => e.code === 'NOT_CONFIRMED');
     });
 });

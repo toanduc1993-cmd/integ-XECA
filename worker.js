@@ -46,13 +46,15 @@ function listen(db){
  * thành transport_request.updated, XECA coi là BTCOM sửa đơn và đưa đơn về "Chờ đối tác xác nhận", gỡ tài xế (LAB 02/11/2026,
  * KV1-261102-00042) — sau khi xuất kho đơn không còn sửa được.
  */
-async function resend(db, tpOrderId){
+async function resend(db, tpOrderId, opts = {}){
     const link = (await db.pool.query('SELECT leg, shipped_report_no, shipped_lines FROM xeca_link WHERE tp_order = $1', [tpOrderId])).rows[0];
     if (link && link.leg === 1 && Number(link.shipped_report_no) > 0 && (link.shipped_lines || []).length){
         await enqueue(db, {kind: 'stock_shipped', tp_order: tpOrderId, report_no: Number(link.shipped_report_no)}, `manual-${Date.now()}`);
         return;
     }
-    await db.addJob(db.queue(QUEUE), {tp_order: tpOrderId}, Object.assign({jobId: `xeca-${tpOrderId}-manual-${Date.now()}`}, JOB_OPTS));
+    // opts.reason: "Gửi lại không sửa" sau khi đối tác từ chối (YCBS-03 Gói H) — đi kèm dữ liệu sự kiện updated.
+    const job = opts.reason ? {tp_order: tpOrderId, reason: opts.reason} : {tp_order: tpOrderId};
+    await db.addJob(db.queue(QUEUE), job, Object.assign({jobId: `xeca-${tpOrderId}-manual-${Date.now()}`}, JOB_OPTS));
 }
 
 /**
