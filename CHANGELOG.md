@@ -2,6 +2,24 @@
 
 Mỗi tag một mục. Ghi rõ: migration mới, cấu hình mới (setting, provider, `config.modules`), thay đổi cần Lilog sửa ngoài gói.
 
+## v2.1.0 — chưa phát hành (YCBS-03 đợt 2)
+
+Phát hành cùng đợt 1: cài **sau** v2.0.0 (hoặc thẳng v2.1.0 nếu đợt 1 chưa lên), và **sau** XECA Kho vận đợt 2. Mọi hành vi mới bật bằng
+thiết lập, mặc định tắt. Các gói đợt 2 bổ sung vào mục này.
+
+Gói C (YC3-04, mục 5 và 7.5) — số kiện (`xecakhovan/docs/xeca/spec/SPEC-ycbs03-goi-C-so-kien.md`).
+
+- **Vì sao 2.1.0 (minor):** thêm một trường không bắt buộc vào báo xuất kho (`loose_packs`); XECA đợt 2 hiểu cả kiểu cũ và mới
+  (quyết định đánh số các đợt sau: 2.1.0 trở lên).
+- **Migration mới** `migrations/1796400000000_integ-xeca-ycbs03-goi-c.js` (chỉ DDL): `xeca_link.loose_packs INTEGER`.
+- **Cấu hình mới:** `integ.xeca.loose_packs_input` (mặc định `false`) — ô "Kiện gom lẻ" cạnh nút "Xuất kho XECA", gửi kèm mọi lần báo xuất
+  kho; `integ.xeca.block_missing_pack` (mặc định `false`) — không tạo yêu cầu XECA khi có mặt hàng thiếu quy cách đóng gói.
+- `lib/packs.js`: chép nguyên phần thuần của `xecakhovan/modules/xeca-khovan/lib/packs.js`; kiểm thử chạy cùng tệp ca mẫu, chạy cạnh mã
+  XECA thì so cả đoạn mã.
+- Chi tiết đơn hàng trên "Vận đơn gửi XECA": cột số kiện theo dòng ("2 thùng + 1 CHAI", chữ đơn vị theo mã đơn vị như XECA nhận), tổng số kiện,
+  đánh dấu đỏ mặt hàng thiếu quy cách.
+- Kiểm thử `test/test_packs.js` (tệp mẫu sự kiện `test/fixtures/goi-c/stock_shipped_loose_1.json` dùng chung với XECA); sửa `test_order_detail.js`.
+
 ## v2.0.0 — chưa phát hành (YCBS-03 đợt 1)
 
 Gói A (YC3-07, mục 2.5 của XECA-KV-YCBS-03-XK01 v1.2) — người nhận tại bưu điện khi tạo lệnh giao chặng 2. Gói H, J của đợt 1 bổ sung

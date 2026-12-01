@@ -45,6 +45,15 @@ root.install = async function(db){
             description: 'off (mặc định) = chỉ ghi lịch sử, báo thủ kho, nhập lại tay; approve = thủ kho bấm "Duyệt nhập lại" hoặc "Không đồng ý" ' +
                 'trên màn Vận đơn gửi XECA; auto = tự nhập lại ngay dưới tài khoản dịch vụ (cần gán tài khoản dịch vụ vào kho tổng)',
             datatype: 'string', _value: 'off'},
+        // YCBS-03 Gói C (2.1.0): số kiện. Bật SAU khi XECA Kho vận đợt 2 đã lên (XECA cũ không nhận trường loose_packs).
+        {id: KEYS.LOOSE_PACKS_INPUT, name: 'XECA - Nhập số kiện gom hàng lẻ khi "Xuất kho XECA"',
+            description: 'true = hiện ô "Số kiện gom hàng lẻ" (không bắt buộc) khi thủ kho xuất kho chặng 1, gửi kèm báo xuất kho sang XECA; ' +
+                'false (mặc định) = như cũ (Vận hành XECA nhập trên XECA)',
+            datatype: 'string', _value: 'false'},
+        {id: KEYS.BLOCK_MISSING_PACK, name: 'XECA - Chặn tạo yêu cầu khi mặt hàng thiếu quy cách đóng gói',
+            description: 'true = không tạo yêu cầu XECA khi có mặt hàng thiếu quy cách (số đơn vị một thùng); false (mặc định) = chỉ cảnh báo. ' +
+                'Bật sau khi BTCOM bổ sung xong danh mục (bản kê thiếu quy cách — lệnh xuat-ban-ke.js)',
+            datatype: 'string', _value: 'false'},
     ];
     for (const s of settings){
         await Setting.write(Object.assign({}, base, s), {write_only: true});

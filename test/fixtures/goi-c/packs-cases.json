@@ -1,0 +1,36 @@
+{
+  "_ghi_chu": "YCBS-03 Gói C — ca mẫu số kiện dùng chung: xecakhovan lib/packs.js và integ-XECA lib/packs.js phải cho cùng kết quả. Sửa tệp này thì chép sang test/fixtures/goi-c/ của gói (kiểm thử gói tự so khi chạy cạnh mã XECA).",
+  "text": [
+    {"qty": 25, "pack_size": 12, "unit": "chai", "expect": "2 thùng + 1 chai"},
+    {"qty": 24, "pack_size": 12, "unit": "chai", "expect": "2 thùng"},
+    {"qty": 5, "pack_size": 12, "unit": "chai", "expect": "5 chai"},
+    {"qty": 0, "pack_size": 12, "unit": "chai", "expect": "0 thùng"},
+    {"qty": 1396, "pack_size": 1, "unit": "gói", "expect": "1396 thùng"},
+    {"qty": 12.5, "pack_size": 6, "unit": "kg", "expect": "2 thùng + 0,5 kg"},
+    {"qty": 2500, "pack_size": 24, "unit": "lon", "expect": "104 thùng + 4 lon"},
+    {"qty": 0.3, "pack_size": 0.1, "unit": "kg", "expect": "3 thùng"},
+    {"qty": 25, "pack_size": null, "unit": "chai", "expect": null},
+    {"qty": 25, "pack_size": 0, "unit": "chai", "expect": null}
+  ],
+  "summary": [
+    {"name": "tiêu chí 1: 25 chai, 12 chai một thùng, chưa có kiện gom lẻ",
+     "lines": [{"product_code": "NUOC500", "qty": 25, "pack_size": 12, "unit": "chai"}], "opts": {},
+     "expect": {"boxes": 2, "loose": null, "computed": 2, "total": 2, "overridden": false, "has_rest": true, "missing": [], "text": "2 kiện (2 thùng)"}},
+    {"name": "tiêu chí 1: thêm 1 kiện gom lẻ -> 3 kiện",
+     "lines": [{"product_code": "NUOC500", "qty": 25, "pack_size": 12, "unit": "chai"}], "opts": {"loose": 1},
+     "expect": {"boxes": 2, "loose": 1, "computed": 3, "total": 3, "overridden": false, "has_rest": true, "missing": [], "text": "3 kiện (2 thùng + 1 kiện gom lẻ)"}},
+    {"name": "nhiều dòng, một dòng thiếu quy cách",
+     "lines": [{"product_code": "BIA330", "qty": 72, "pack_size": 24, "unit": "lon"}, {"product_code": "GAO25", "qty": 2, "pack_size": null, "unit": "bao"},
+               {"product_code": "DAU1L", "qty": 13, "pack_size": 12, "unit": "chai"}], "opts": {"loose": 1},
+     "expect": {"boxes": 4, "loose": 1, "computed": 5, "total": 5, "overridden": false, "has_rest": true, "missing": ["GAO25"], "text": "5 kiện (4 thùng + 1 kiện gom lẻ)"}},
+    {"name": "chặng 2: vận hành đối tác sửa tổng",
+     "lines": [{"product_code": "NUOC500", "qty": 25, "pack_size": 12, "unit": "chai"}], "opts": {"loose": 1, "total": 4},
+     "expect": {"boxes": 2, "loose": 1, "computed": 3, "total": 4, "overridden": true, "has_rest": true, "missing": [], "text": "4 kiện (sửa tay; tính theo quy cách: 3)"}},
+    {"name": "dòng số 0 không tính, không báo thiếu quy cách",
+     "lines": [{"product_code": "A", "qty": 0, "pack_size": null, "unit": "chai"}, {"product_code": "B", "qty": 48, "pack_size": 24, "unit": "lon"}], "opts": {},
+     "expect": {"boxes": 2, "loose": null, "computed": 2, "total": 2, "overridden": false, "has_rest": false, "missing": [], "text": "2 kiện (2 thùng)"}},
+    {"name": "kiện gom lẻ 0 vẫn ghi nhận là đã nhập",
+     "lines": [{"product_code": "B", "qty": 48, "pack_size": 24, "unit": "lon"}], "opts": {"loose": 0},
+     "expect": {"boxes": 2, "loose": 0, "computed": 2, "total": 2, "overridden": false, "has_rest": false, "missing": [], "text": "2 kiện (2 thùng)"}}
+  ]
+}

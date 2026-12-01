@@ -58,6 +58,8 @@ class XecaLink extends Model {
             ship_report_error: {datatype: DATATYPES.TEXT, label: 'XECA chưa nhận báo xuất kho (lý do)'},
             // YCBS-03 Gói J (migration 1796300000000): báo thiếu gần nhất của tài xế XECA ở bước 7 — lib/shortage.js.
             shortage: {datatype: 'JSONB', label: 'Tài xế báo thiếu ở bước 7'},
+            // YCBS-03 Gói C (migration 1796400000000): số kiện gom hàng lẻ thủ kho nhập khi "Xuất kho XECA".
+            loose_packs: {datatype: 'INTEGER', label: 'Số kiện gom hàng lẻ'},
         }, db);
     }
 
@@ -182,7 +184,8 @@ class XecaLink extends Model {
              WHERE ${w.sql}${extra}
              ORDER BY k.updated_at DESC NULLS LAST LIMIT 200`, params)).rows;
         const requireDriver = await settings.readBool(this, settings.KEYS.REQUIRE_DRIVER);
-        return rows.map(r => Object.assign(r, {tab, status_text: linkStatus.statusText(r.xeca_status, r.partner),
+        const looseInput = await settings.readBool(this, settings.KEYS.LOOSE_PACKS_INPUT);
+        return rows.map(r => Object.assign(r, {tab, loose_packs_input: looseInput, status_text: linkStatus.statusText(r.xeca_status, r.partner),
             // Huỷ dừng giữa chừng (§10 c): vận đơn đã huỷ mà còn giữ lô — hiện cảnh báo + nút "Huỷ" làm tiếp.
             cancel_unfinished: r.tp_order_status === rejected.TP.CANCELLED && r.has_held,
             // Bước 4.3 (phương án A): chờ tài xế XECA nhận việc thay cho nút "Xuất kho XECA" (khi bật thiết lập); lệch kho; "Gửi lại".
@@ -305,9 +308,19 @@ class XecaLink extends Model {
         return id;
     }
 
-    /** "Xuất kho XECA": FEFO trên kho tổng, trừ tồn, báo XECA. */
-    async ship_out(tpOrderId){
+    /**
+     * "Xuất kho XECA": FEFO trên kho tổng, trừ tồn, báo XECA.
+     * opts.loose_packs (YCBS-03 Gói C, không bắt buộc): số kiện gom hàng lẻ — chỉ nhận khi bật integ.xeca.loose_packs_input; lưu trên
+     * xeca_link và gửi kèm mọi lần báo xuất kho. Lưu TRƯỚC khi xuất để lần báo đầu đã có số.
+     */
+    async ship_out(tpOrderId, opts){
         const id = await this._check_ship(tpOrderId);
+        const loose = opts && opts.loose_packs;
+        if (loose != null && loose !== '' && await settings.readBool(this, settings.KEYS.LOOSE_PACKS_INPUT)){
+            const n = Number(loose);
+            if (!Number.isInteger(n) || n < 0 || n > 100000) throw new Error('Số kiện gom hàng lẻ phải là số nguyên từ 0');
+            await this.pool.query('UPDATE xeca_link SET loose_packs = $2, updated_at = NOW() WHERE tp_order = $1', [id, n]);
+        }
         return readable(shipOut.shipOut(this.db, this.context, id, this._enqueue()));
     }
 
