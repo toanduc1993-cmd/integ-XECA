@@ -7,18 +7,19 @@ Mỗi tag một mục. Ghi rõ: migration mới, cấu hình mới (setting, pro
 Phát hành cùng đợt 1: cài **sau** v2.0.0 (hoặc thẳng v2.1.0 nếu đợt 1 chưa lên), và **sau** XECA Kho vận đợt 2. Mọi hành vi mới bật bằng
 thiết lập, mặc định tắt. Các gói đợt 2 bổ sung vào mục này.
 
-Gói C (YC3-04, mục 5 và 7.5) — số kiện (`xecakhovan/docs/xeca/spec/SPEC-ycbs03-goi-C-so-kien.md`).
+Gói C (YC3-04, mục 5) — số kiện **lấy từ Lilog** (quyết định Ban sản phẩm 01/12/2026 lần 2;
+`xecakhovan/docs/xeca/spec/SPEC-ycbs03-goi-C-so-kien.md`).
 
-- **Vì sao 2.1.0 (minor):** thêm một trường không bắt buộc vào báo xuất kho (`loose_packs`); XECA đợt 2 hiểu cả kiểu cũ và mới
+- **Vì sao 2.1.0 (minor):** thêm trường không bắt buộc (`qty_box`, `box_group`, `handover_packs`); XECA đợt 2 hiểu cả kiểu cũ và mới
   (quyết định đánh số các đợt sau: 2.1.0 trở lên).
-- **Migration mới** `migrations/1796400000000_integ-xeca-ycbs03-goi-c.js` (chỉ DDL): `xeca_link.loose_packs INTEGER`.
-- **Cấu hình mới:** `integ.xeca.loose_packs_input` (mặc định `false`) — ô "Kiện gom lẻ" cạnh nút "Xuất kho XECA", gửi kèm mọi lần báo xuất
-  kho; `integ.xeca.block_missing_pack` (mặc định `false`) — không tạo yêu cầu XECA khi có mặt hàng thiếu quy cách đóng gói.
-- `lib/packs.js`: chép nguyên phần thuần của `xecakhovan/modules/xeca-khovan/lib/packs.js`; kiểm thử chạy cùng tệp ca mẫu, chạy cạnh mã
-  XECA thì so cả đoạn mã.
-- Chi tiết đơn hàng trên "Vận đơn gửi XECA": cột số kiện theo dòng ("2 thùng + 1 CHAI", chữ đơn vị theo mã đơn vị như XECA nhận), tổng số kiện,
-  đánh dấu đỏ mặt hàng thiếu quy cách.
-- Kiểm thử `test/test_packs.js` (tệp mẫu sự kiện `test/fixtures/goi-c/stock_shipped_loose_1.json` dùng chung với XECA); sửa `test_order_detail.js`.
+- **Dữ liệu gửi XECA:** mọi dòng gửi `qty_box` = `wh_inventory_line.qty_box` nguyên giá trị (không tính từ quy cách). Chặng 1 báo xuất kho: theo lô,
+  cộng `qty_box` các dòng đã xuất cùng lô (lô đã nhập lại một phần — Gói J — để trống). Chặng 2: mỗi dòng lô đang giữ mang `qty_box` của dòng
+  phiếu và `box_group` = mã dòng phiếu (Lilog không có số kiện theo lô giữ).
+- **Migration mới** `migrations/1796400000000_integ-xeca-ycbs03-goi-c.js` (chỉ DDL): `xeca_link.handover_packs INTEGER`.
+- **Cấu hình mới:** `integ.xeca.handover_packs_input` (mặc định `false`) — ô "Tổng số kiện thực giao" (số nguyên) cạnh nút "Xuất kho XECA", gửi
+  kèm mọi lần báo xuất kho (`handover_packs`); `integ.xeca.block_missing_pack` (mặc định `false`) — không tạo yêu cầu XECA khi có mặt hàng thiếu quy cách.
+- Chi tiết đơn hàng trên "Vận đơn gửi XECA": số kiện từng dòng = `qty_box` (dòng gốc cộng dòng tách), tổng, "Thực giao", đánh dấu "chưa có số kiện".
+- Kiểm thử `test/test_packs.js` (sinh ba tệp mẫu `test/fixtures/goi-c/` dùng chung với XECA); sửa `test_order_detail.js`.
 
 ## v2.0.0 — chưa phát hành (YCBS-03 đợt 1)
 
