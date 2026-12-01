@@ -45,7 +45,8 @@ describe('XECA payload — dòng hàng', () => {
 
     it('should split leg-2 lines per held lot with lot/expiry and unit conversion', () => {
         const lots = new Map([[11, [
-            {line_source: 501, qty_base: 30, batch_id: 9001, expired_date: new Date('2027-01-01T00:00:00+07:00')},
+            // Cột DATE được pg đọc thành nửa đêm giờ của tiến trình — dựng đúng như vậy để bài không phụ thuộc múi giờ.
+            {line_source: 501, qty_base: 30, batch_id: 9001, expired_date: new Date(2027, 0, 1)},
             {line_source: 502, qty_base: 10, batch_id: null, expired_date: null},
         ]]]);
         const lines = payload.buildLines(2, [row({status: payload.LINE_STATUS.PROPOSAL, quantity: 4, qty_base: 40, weight_kg: 1000})], lots);
@@ -67,7 +68,8 @@ describe('XECA payload — dòng hàng', () => {
 });
 
 describe('XECA payload — envelope', () => {
-    const ctx = {order: {id: 5, code: 'VD5', planned_date: new Date('2026-10-02T00:00:00+07:00')}, inv: {id: 9, code: 'PCK9'},
+    // planned_date là cột DATE: pg trả nửa đêm giờ của tiến trình (không ghi cứng +07:00 — bài chạy đúng ở mọi múi giờ).
+    const ctx = {order: {id: 5, code: 'VD5', planned_date: new Date(2026, 9, 2)}, inv: {id: 9, code: 'PCK9'},
         leg: 1, ownerCode: 'BTCOM', pickup: {name: 'Kho tổng'}, drop: {name: 'Kho SN'}, lines: [{source_line_id: '11'}]};
 
     it('should follow the standard event envelope', () => {

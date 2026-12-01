@@ -95,6 +95,29 @@ block main
             td {{o.line_count}}
           tr(v-if="!outs.length")
             td.kt-font-muted(colspan="6") Không có phiếu xuất kho chờ giao XECA tại kho trung chuyển này
+    //- YCBS-03 §2.5 (2.0.0): người nhận tại bưu điện — kiểm ngay khi chọn phiếu; nhập đè chỉ ghi vào vận đơn, không sửa danh mục.
+    .kt-portlet__body(v-if="form.inventory && preview")
+      h6 Người nhận tại bưu điện
+      .text-muted.mb-2
+        | {{preview.point_name}} · {{preview.address || 'chưa có địa chỉ'}}
+        br
+        | Theo phiếu / danh mục khách hàng: {{preview.original.name || '(trống)'}} · {{preview.original.phone || '(trống)'}}
+      .row
+        .col-md-4.form-group
+          label Họ tên người nhận (nhập đè, tuỳ chọn)
+          input.form-control(v-model.trim="override.receiver_name", :placeholder="preview.original.name", maxlength="200", @change="loadPreview")
+        .col-md-3.form-group
+          label Số điện thoại (nhập đè, tuỳ chọn)
+          input.form-control(v-model.trim="override.receiver_phone", :placeholder="preview.original.phone", maxlength="30", @change="loadPreview")
+        .col-md-5.form-group
+          label Sẽ gửi XECA
+          div
+            b {{preview.used.name || '(trống)'}}
+            |  · {{preview.used.phone || '(trống)'}}
+      .alert(v-if="preview.problems.length", :class="preview.block ? 'alert-danger' : 'alert-warning'")
+        div
+          b {{preview.block ? 'Không tạo được lệnh — sửa hoặc nhập đè:' : 'Cảnh báo (chưa bật chặn, vẫn tạo được lệnh):'}}
+        div(v-for="p in preview.problems") {{p}}
 
   .kt-portlet(v-if="form.leg === 1")
     .kt-portlet__head
@@ -148,6 +171,9 @@ block main
           b {{result.tp_order_code}}
           span(v-if="result.status === 'ready'")  — đã chuyển Sẵn sàng, đang gửi XECA.
           span(v-else)  — còn NHÁP: {{result.error}}. Vào "Vận đơn gửi XECA" bấm "Thử lại".
+        .text-warning(v-if="result.warnings && result.warnings.length")
+          b Cảnh báo người nhận:
+          div(v-for="w in result.warnings") {{w}}
         a(href=url('integ-xeca-links')) Xem trạng thái gửi XECA
       button.btn.btn-brand(:disabled="busy", @click="submit")
         span(v-if="busy") Đang tạo...
@@ -172,8 +198,13 @@ block script
         form: {leg: 1, owner: null, source: null, hub: null, customer: null, planned_date: new Date().toISOString().slice(0, 10),
           receiver_name: '', receiver_phone: '', notes: '', group_code: '', inventory: null,
           hub_receiver: {name: '', phone: '', time: '', note: ''}},
+        preview: null, override: {receiver_name: '', receiver_phone: ''},
         outs: [], outFilter: {q: '', date: ''},
         lines: [], errors: [], result: null, busy: false, clientRef: uuid(), seq: 0, customerSeq: 0
+      },
+      watch: {
+        // Chọn phiếu khác: bỏ nhập đè cũ, kiểm lại người nhận.
+        'form.inventory': function(){ this.override = {receiver_name: '', receiver_phone: ''}; this.preview = null; this.loadPreview(); }
       },
       computed: {
         // Nơi người nhận đứng: chặng 1 = kho trung chuyển đến, chặng 2 = điểm VNPOST nhận.
@@ -250,11 +281,20 @@ block script
         productChange: function(l){ l.unit = null; this.loadStock(l); },
         quantityChange: function(l){ if (this.form.leg === 2) this.loadStock(l); },
         fmtDate: function(d){ return d ? new Date(d).toLocaleDateString('vi-VN') : '—'; },
+        loadPreview: function(){
+          var vm = this; if (!vm.form.inventory){ vm.preview = null; return; }
+          var args = {inventory: vm.form.inventory};
+          if (vm.override.receiver_name) args.receiver_name = vm.override.receiver_name;
+          if (vm.override.receiver_phone) args.receiver_phone = vm.override.receiver_phone;
+          vm.call('preview_out', [args]).then(function(p){ vm.preview = p; }).catch(function(e){ toastr.error(e.message); });
+        },
         submitOut: function(){
           var vm = this;
           if (!vm.form.inventory){ vm.errors = ['Chọn một phiếu xuất kho']; return; }
           var data = {inventory: vm.form.inventory, planned_date: vm.form.planned_date, client_ref: vm.clientRef};
           if (vm.form.notes) data.notes = vm.form.notes;
+          if (vm.override.receiver_name) data.receiver_name = vm.override.receiver_name;
+          if (vm.override.receiver_phone) data.receiver_phone = vm.override.receiver_phone;
           vm.busy = true;
           vm.call('create_from_out', [data]).then(function(r){
             if (r.status === 'ready') toastr.success('Đã tạo lệnh giao và gửi XECA: ' + r.tp_order_code);

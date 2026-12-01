@@ -4,6 +4,7 @@ const core = require('template-core'),
 const rateLimit = require('express-rate-limit');
 const p = require('./auth');
 const {KEYS} = require('./lib/settings');
+const dropCheck = require('./lib/drop-check');
 const {handleEvent, EventError} = require('./lib/handlers');
 const {hubStock, StockError} = require('./lib/hub-stock');
 
@@ -27,6 +28,13 @@ root.install = async function(db){
     const settings = [
         {id: KEYS.PROVIDER, name: 'XECA - Service Provider', description: 'ID bản ghi System → Service Providers (class xeca-khovan)', datatype: 'string', _value: 'xeca-khovan'},
         {id: KEYS.SERVICE_USER, name: 'XECA - Tài khoản dịch vụ', description: 'Username xử lý sự kiện từ XECA', datatype: 'string', _value: 'svc-xeca'},
+        // YCBS-03 gói A (2.0.0): kiểm người nhận khi tạo lệnh giao chặng 2 — cùng danh sách với xeca-khovan.print.invalid_values của XECA.
+        {id: dropCheck.KEYS.INVALID, name: 'XECA - Giá trị không hợp lệ (người nhận)',
+            description: 'Phân cách bằng dấu |, không phân biệt hoa thường. Giống thiết lập xeca-khovan.print.invalid_values của XECA',
+            datatype: 'string', _value: dropCheck.DEFAULT_INVALID.join('|')},
+        {id: dropCheck.KEYS.BLOCK, name: 'XECA - Chặn tạo lệnh chặng 2 khi người nhận không hợp lệ',
+            description: 'true = không tạo lệnh; false (mặc định) = vẫn tạo, chỉ cảnh báo. Bật sau khi BTCOM sửa xong danh mục khách hàng',
+            datatype: 'string', _value: 'false'},
     ];
     for (const s of settings){
         await Setting.write(Object.assign({}, base, s), {write_only: true});

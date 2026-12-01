@@ -1,6 +1,6 @@
 {
   "name": "@liberico-ai/integ-xeca",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Module Lilog tích hợp XECA Kho vận (BTCOM → kho trung chuyển → bưu điện). Chạy bên trong host Lilog.",
   "private": true,
   "main": "index.js",
