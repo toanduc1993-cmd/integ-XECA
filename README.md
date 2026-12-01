@@ -109,6 +109,31 @@ node node_modules/@liberico-ai/integ-xeca/scripts/setup-xeca.js --hn HN --hn HCM
 
 Chưa có carrier `xeca` hoặc provider thì không có luồng nào chạy. Lilog vẫn chạy như cũ.
 
+## Xuất hai bản kê dữ liệu (chỉ đọc) — trước khi bật chặn điểm giao sai
+
+Đội quản trị Lilog chạy trên môi trường chính thức, gửi hai tệp cho BTCOM sửa dữ liệu (YCBS-03 Gói G việc 5). Sửa xong mới đặt
+`integ.xeca.block_invalid_drop = true`.
+
+```bash
+# từ thư mục gốc Lilog, config chọn như app ($SA_CONFIG hoặc --config)
+node node_modules/@liberico-ai/integ-xeca/scripts/xuat-ban-ke.js --out /tmp/ban-ke
+node node_modules/@liberico-ai/integ-xeca/scripts/xuat-ban-ke.js --from 2026-09-01 --to 2026-12-31 --all --out /tmp/ban-ke
+```
+
+- **Bản kê 1** `ban-ke-diem-giao-sai-<ngày>.csv`: phiếu xuất từ kho trung chuyển (đang hoạt động) có điểm giao thiếu hoặc sai một trong
+  bốn ô bắt buộc (tên bưu điện, địa chỉ, họ tên, số điện thoại) — kiểm bằng đúng hàm của màn "Tạo yêu cầu XECA" (`lib/drop-check.js`),
+  theo danh sách giá trị giữ chỗ `integ.xeca.invalid_values`. Mặc định chỉ phiếu chưa xuất xong; `--all` lấy cả phiếu đã xuất.
+- **Bản kê 2** `ban-ke-thieu-quy-cach-<ngày>.csv`: mặt hàng thiếu quy cách đóng gói trên phiếu gắn vận đơn XECA chưa huỷ hoặc phiếu
+  xuất từ kho trung chuyển.
+- Khoảng ngày theo ngày dự kiến của phiếu, mặc định 90 ngày trước tới 30 ngày sau.
+- **Chỉ đọc:** chỉ có câu `SELECT`, chạy trong giao dịch `BEGIN READ ONLY`, không có tham số ghi (tham số lạ bị từ chối).
+- **Tệp CSV** mã hoá UTF-8 có BOM, phân cách dấu phẩy, mở thẳng bằng Excel. Dòng 1 tên bản kê, dòng 2 điều kiện lọc, dòng 4 tiêu đề cột.
+  Số điện thoại, mã toàn chữ số có số 0 đầu được ghi dạng `="0912345678"` để Excel không bỏ số 0; ô bắt đầu bằng `=`, `+`, `-`, `@`
+  cũng ghi như vậy để dữ liệu không thành công thức.
+- Nếu Excel dồn mọi cột vào một cột (máy đặt dấu phân cách danh sách là `;`): mở Excel → Dữ liệu → Từ văn bản/CSV, chọn mã hoá UTF-8 và
+  dấu phẩy.
+- Chỉ dùng thư viện chuẩn của Node và `pg` của Lilog: chạy được trên máy chủ Linux và máy Mac, không cần thư viện mới.
+
 ## Quy ước và quyết định
 
 - **Thời điểm đẩy:** tự động khi vận đơn chuyển READY. Có nút "Gửi lại" khi lỗi.

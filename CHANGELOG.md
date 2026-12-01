@@ -26,6 +26,11 @@ vào mục này.
 - Không có migration. Không cần sửa ngoài gói.
 - Kiểm thử: `test/test_drop_check.js`; `test/test_payload.js` không còn phụ thuộc múi giờ của tiến trình (commit riêng).
 
+Gói G việc 5 — lệnh **chỉ đọc** `scripts/xuat-ban-ke.js` xuất hai bản kê CSV (điểm giao sai bốn ô bắt buộc; mặt hàng thiếu quy cách
+đóng gói) để BTCOM sửa trước khi bật `integ.xeca.block_invalid_drop`. Dùng chung hàm kiểm của `lib/drop-check.js`; giao dịch
+`BEGIN READ ONLY`. Tệp CSV UTF-8 có BOM, mở bằng Excel; chỉ dùng thư viện chuẩn của Node và `pg` của Lilog — chạy trên Linux và Mac,
+không khai thêm thư viện. Hướng dẫn chạy: README. Kiểm thử `test/test_ban_ke.js`.
+
 ## v1.0.0 — 2026-11-26
 
 Tách module `integ-xeca` khỏi Lilog thành gói (SPEC-integ-xeca-tach-goi). Không đổi nghiệp vụ.
