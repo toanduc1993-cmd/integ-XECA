@@ -1,0 +1,22 @@
+{
+  "event_type": "transport_request.stock_shipped",
+  "event_id": "00000000-0000-4000-8000-0000000000c1",
+  "timestamp": "2026-12-02T03:00:00.000Z",
+  "source": "lilog-btcom",
+  "version": "v1",
+  "payload": {
+    "source_id": "901",
+    "inventory_code": "TRF.THU.C1",
+    "report_no": 1,
+    "shipped_at": "2026-12-02T02:00:00.000Z",
+    "lines": [
+      {
+        "source_line_id": "501",
+        "lot": "L25",
+        "expired_date": "2027-12-31",
+        "qty": 25
+      }
+    ],
+    "loose_packs": 1
+  }
+}
