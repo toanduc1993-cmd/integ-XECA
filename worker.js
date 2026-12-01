@@ -52,8 +52,11 @@ function listen(db){
  * KV1-261102-00042) — sau khi xuất kho đơn không còn sửa được.
  */
 async function resend(db, tpOrderId, opts = {}){
-    const link = (await db.pool.query('SELECT leg, shipped_report_no, shipped_lines FROM xeca_link WHERE tp_order = $1', [tpOrderId])).rows[0];
-    if (link && link.leg === 1 && Number(link.shipped_report_no) > 0 && (link.shipped_lines || []).length){
+    const link = (await db.pool.query(
+        'SELECT k.leg, k.shipped_report_no, k.shipped_lines, o.status AS order_status FROM xeca_link k LEFT JOIN tp_order o ON o.id = k.tp_order WHERE k.tp_order = $1',
+        [tpOrderId])).rows[0];
+    // Vận đơn đã huỷ (vd YCBS-03 Gói J: tài xế báo không có hàng, BTCOM huỷ): gửi lại LỆNH HUỶ, không gửi báo xuất kho.
+    if (link && Number(link.order_status) !== 99 && link.leg === 1 && Number(link.shipped_report_no) > 0 && (link.shipped_lines || []).length){
         await enqueue(db, {kind: 'stock_shipped', tp_order: tpOrderId, report_no: Number(link.shipped_report_no)}, `manual-${Date.now()}`);
         return;
     }

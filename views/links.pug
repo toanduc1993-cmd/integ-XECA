@@ -20,6 +20,8 @@ block main
       a.nav-link(href="javascript:;", :class="{active: tab === t.key}", @click="setTab(t.key)")
         | {{t.text}}
         span.badge.ml-1(:class="t.key === 'rejected' && counts.rejected ? 'badge-danger' : t.key === 'waiting' && counts.waiting ? 'badge-warning' : 'badge-secondary'") {{counts[t.key]}}
+        //- Gói J: đơn tài xế báo thiếu chờ thủ kho duyệt — nổi trên thẻ "Đã xác nhận".
+        span.badge.badge-danger.ml-1(v-if="t.key === 'confirmed' && counts.shortage_pending", title="Tài xế XECA báo thiếu ở bước 7, chờ thủ kho duyệt nhập lại") {{counts.shortage_pending}} chờ duyệt nhập lại
   .kt-portlet
     .kt-portlet__body.kt-portlet__body--fit
       table.table.table-striped.table-hover
@@ -52,6 +54,8 @@ block main
               div.kt-font-muted(v-else-if="r.accepted_at && r.tab === 'confirmed'", style="font-size:12px;") Xác nhận {{fmt(r.accepted_at)}}
               div.kt-font-muted(v-if="r.leg === 1 && r.driver_accepted_at && r.tab === 'confirmed'", style="font-size:12px;") Tài xế XECA nhận việc {{fmt(r.driver_accepted_at)}}
               div.kt-font-danger(v-if="r.cancel_unfinished", style="font-size:12px;") Còn giữ lô — bấm "Huỷ" để nhả
+              //- Gói J: nhãn báo thiếu (chờ duyệt / đã nhập lại — in tờ khai mới / nhập lại tay / không đồng ý).
+              div(v-if="r.shortage_label", style="font-size:12px;", :class="r.shortage_label.kind === 'pending' ? 'kt-font-danger kt-font-bold' : 'kt-font-warning'") {{r.shortage_label.text}}
             td(style="white-space:nowrap; font-size:12px;")
               span(v-if="r.leg === 1 && reported(r)") Đã xuất (lần {{r.shipped_report_no}})
                 br
@@ -93,6 +97,38 @@ block main
                   button.btn.btn-sm.btn-outline-secondary(@click="sendLotUpdate(r)", title="Sau khi sửa lô / hạn dùng trên phiếu") Gửi lại lô / HSD
               div.kt-font-muted(v-if="!canShip && r.leg === 1 && r.xeca_request_id && r.tab === 'confirmed'", style="font-size:12px; white-space:normal;")
                 | Xuất kho, in tờ khai: cần quyền «XECA - Xuất kho, in tờ khai»
+          //- Gói J: báo thiếu chờ duyệt — luôn hiện dưới dòng: so sánh số đã xuất và số tài xế báo theo mặt hàng, lô; ảnh; hai nút.
+          tr(v-if="r.shortage_pending")
+            td(colspan="9", style="background:#fff5f8; border-left:4px solid #fd397a; padding:12px 25px;")
+              div.kt-font-danger.kt-font-bold.mb-2
+                | {{r.shortage.all_zero ? 'Tài xế XECA báo KHÔNG CÓ hàng nào của đơn' : 'Tài xế XECA báo thiếu khi nhận hàng'}}
+                span.kt-font-muted(style="font-weight:normal;")  · {{r.shortage.driver}} · {{fmt(r.shortage.at)}} · lần báo xuất kho {{r.shortage.report_no}}
+              table.table.table-sm.table-bordered.mb-2(style="background:#fff; max-width:980px;")
+                thead
+                  tr
+                    th Mã hàng
+                    th Tên hàng
+                    th Lô
+                    th.text-right Đã xuất
+                    th.text-right Tài xế báo
+                    th.text-right Sẽ nhập lại kho tổng
+                tbody
+                  tr(v-for="(l, i) in r.shortage.lines", :key="i")
+                    td {{l.product_code}}
+                    td {{l.product_name}}
+                    td {{l.lot || '—'}}
+                    td.text-right {{num(l.shipped)}} {{l.unit}}
+                    td.text-right.kt-font-danger.kt-font-bold {{num(l.received)}}
+                    td.text-right {{num(l.return_qty)}}
+              div.mb-2(v-if="r.shortage.photos && r.shortage.photos.length")
+                span(style="font-size:12px;") Ảnh tài xế chụp:
+                a.ml-2(v-for="(ph, i) in r.shortage.photos", :key="'p' + i", :href="photoUrl(ph)", target="_blank")
+                  img(:src="photoUrl(ph)", style="height:64px; border:1px solid #ddd; border-radius:3px;")
+              template(v-if="canShip")
+                button.btn.btn-sm.btn-success.mr-2(@click="approveShortage(r)", :disabled="busy",
+                  title="Nhập lại kho tổng đúng vị trí, lô, hạn dùng đã xuất; báo XECA số xuất kho mới — sau đó in tờ khai mới") Duyệt nhập lại
+                button.btn.btn-sm.btn-outline-danger(@click="declineShortage(r)", :disabled="busy", title="Không nhập lại; báo XECA mở khoá để hai bên đếm lại") Không đồng ý
+              span.kt-font-muted(v-else, style="font-size:12px;") Duyệt nhập lại: cần quyền «XECA - Xuất kho, in tờ khai» và được gán kho tổng
           tr(v-if="details[r.tp_order]")
             td(colspan="9", style="background:#f7f8fa; padding:12px 25px;")
               div.kt-font-muted(v-if="details[r.tp_order].loading") Đang tải chi tiết…
@@ -173,7 +209,7 @@ block script
     var app = new Vue({
       el: '#vueapp',
       data: {canShip: #{canShip ? 'true' : 'false'}, canCreate: #{canCreate ? 'true' : 'false'}, canManage: #{canManage ? 'true' : 'false'},
-        rows: [], filter: '', busy: false, diff: null, details: {}, tab: 'confirmed', counts: {waiting: 0, rejected: 0, confirmed: 0, other: 0},
+        rows: [], filter: '', busy: false, diff: null, details: {}, tab: 'confirmed', counts: {waiting: 0, rejected: 0, confirmed: 0, other: 0, shortage_pending: 0},
         tabs: [{key: 'waiting', text: 'Chờ đối tác xác nhận'}, {key: 'rejected', text: 'Đối tác từ chối'},
           {key: 'confirmed', text: 'Đã xác nhận'}, {key: 'other', text: 'Chưa gửi / đã huỷ'}]},
       created: function(){
@@ -239,6 +275,28 @@ block script
           var vm = this;
           vm.call('xeca.link', 'resend', [r.tp_order]).then(function(){ toastr.success('Đã xếp hàng gửi lại'); setTimeout(vm.load, 2000); })
             .catch(function(e){ toastr.error(e.message); });
+        },
+        photoUrl: function(ph){ return typeof ph === 'string' ? ph : (ph && ph.url) || ''; },
+        approveShortage: function(r){
+          var vm = this;
+          var msg = r.shortage.lines.map(function(l){ return l.product_code + ' lô ' + (l.lot || '—') + ': nhập lại ' + vm.num(l.return_qty); }).join('\n');
+          if (!confirm('Duyệt nhập lại kho tổng theo số tài xế báo?\n' + msg + (r.shortage.all_zero ? '\n(Mọi dòng bằng 0: BTCOM huỷ vận đơn sau đó.)' : '\nSau đó in tờ khai mới.'))) return;
+          vm.busy = true;
+          vm.call('xeca.link', 'approve_shortage', [r.tp_order]).then(function(x){
+            toastr.success(x.all_zero ? 'Đã nhập lại toàn bộ — BTCOM huỷ vận đơn' : 'Đã nhập lại, đang báo XECA số xuất kho mới (lần ' + x.report_no + '). In tờ khai mới sau ít giây.');
+            vm.load();
+          }).catch(function(e){ toastr.error(e.message); }).then(function(){ vm.busy = false; });
+        },
+        declineShortage: function(r){
+          var vm = this;
+          var reason = prompt('Không đồng ý số tài xế báo thiếu — XECA mở khoá để hai bên đếm lại. Lý do (bắt buộc):', '');
+          if (reason === null) return;
+          if (!reason.trim()){ toastr.warning('Phải nhập lý do'); return; }
+          vm.busy = true;
+          vm.call('xeca.link', 'decline_shortage', [{tp_order: r.tp_order, reason: reason}]).then(function(){
+            toastr.success('Đã báo XECA: không đồng ý số báo thiếu');
+            vm.load();
+          }).catch(function(e){ toastr.error(e.message); }).then(function(){ vm.busy = false; });
         },
         resendShipReport: function(r){
           var vm = this;

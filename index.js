@@ -40,6 +40,11 @@ root.install = async function(db){
             description: 'true = ẩn nút "Xuất kho XECA" và từ chối xuất kho cho tới khi XECA báo tài xế đã nhận việc (bước 6); ' +
                 'false (mặc định) = như cũ. Bật theo thứ tự trong ghi chú phát hành YCBS-03 Gói H',
             datatype: 'string', _value: 'false'},
+        // YCBS-03 Gói J: bật SAU khi XECA Kho vận đã bật gửi sự kiện báo thiếu (xeca-khovan.lilog.pickup_shortage_events) cùng chế độ.
+        {id: KEYS.SHORTAGE_MODE, name: 'XECA - Tài xế báo thiếu ở bước 7: cách nhập lại kho tổng',
+            description: 'off (mặc định) = chỉ ghi lịch sử, báo thủ kho, nhập lại tay; approve = thủ kho bấm "Duyệt nhập lại" hoặc "Không đồng ý" ' +
+                'trên màn Vận đơn gửi XECA; auto = tự nhập lại ngay dưới tài khoản dịch vụ (cần gán tài khoản dịch vụ vào kho tổng)',
+            datatype: 'string', _value: 'off'},
     ];
     for (const s of settings){
         await Setting.write(Object.assign({}, base, s), {write_only: true});

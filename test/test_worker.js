@@ -43,6 +43,12 @@ describe('Worker integ-xeca resend ("Gửi lại")', () => {
         assert.deepEqual(db.added[0].data, {kind: 'stock_shipped', tp_order: 5, report_no: 2});
     });
 
+    it('should resend the cancellation, not the stock report, once the Lilog order is cancelled (YCBS-03 Gói J)', async () => {
+        const db = fakeDb({leg: 1, shipped_report_no: 2, shipped_lines: [{source_line_id: '11', lot: 'A', qty: 0}], order_status: 99});
+        await resend(db, 5);
+        assert.deepEqual(db.added.map(a => a.data), [{tp_order: 5}]);
+    });
+
     it('should resend the order when not shipped yet or the last report had no lines', async () => {
         for (const link of [null, {leg: 1, shipped_report_no: 0}, {leg: 1, shipped_report_no: 1, shipped_lines: []}, {leg: 2, shipped_report_no: 0}]){
             const db = fakeDb(link);

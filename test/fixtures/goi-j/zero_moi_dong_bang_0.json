@@ -1,0 +1,51 @@
+{
+  "event_type": "transport_request.pickup_shortage",
+  "source": "xeca-khovan",
+  "version": "v1",
+  "payload": {
+    "request_code": "KV1-THU-68",
+    "seq": 3,
+    "source_system": "lilog-btcom",
+    "source_id": "68",
+    "leg": 1,
+    "step": 7,
+    "status": "hn_accepted",
+    "occurred_at": "2026-12-01T12:00:00.000Z",
+    "late_sync": false,
+    "actor": "demo.taixe-xeca",
+    "photos": [
+      {
+        "url": "http://127.0.0.1:3413/attachments/thu/thieu.jpg",
+        "kind": "goods"
+      }
+    ],
+    "lines": [
+      {
+        "source_line_id": "701",
+        "lot": "1",
+        "expired_date": "2027-03-31",
+        "product_code": "GAO25",
+        "product_name": "Gạo 25kg",
+        "unit": "Bao",
+        "qty": 0,
+        "shipped": 1,
+        "received": 0,
+        "reason": "Tài xế báo thiếu khi nhận"
+      },
+      {
+        "source_line_id": "702",
+        "lot": "67",
+        "expired_date": "2027-12-31",
+        "product_code": "DUONG1",
+        "product_name": "Đường Biên Hoà 1kg",
+        "unit": "Túi",
+        "qty": 0,
+        "shipped": 5,
+        "received": 0,
+        "reason": "Tài xế báo thiếu khi nhận"
+      }
+    ],
+    "report_no": 1,
+    "all_zero": true
+  }
+}
