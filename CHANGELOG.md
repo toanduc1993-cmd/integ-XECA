@@ -56,6 +56,12 @@ Gói H (YC3-01, mục 4) — vận đơn chờ đối tác xác nhận. Làm tr�
   - **Thứ tự bật:** phát hành XECA Kho vận → phát hành gói → bật `xeca-khovan.lilog.driver_events` trên XECA (và chạy lệnh gửi bù) →
     kiểm Lilog nhận được → bật `integ.xeca.require_driver_accepted`. Gói cũ (1.x) trả 400 cho hai sự kiện mới: không bật phía XECA
     trước khi cài gói này.
+- **Sửa lỗi có sẵn:**
+  - cổng nhận sự kiện: mã vận đơn không phải số nguyên dương (vd `VD-2001`) trả `404 UNKNOWN_ORDER` "Không có vận đơn …" thay cho 500
+    (XECA dừng gửi lại);
+  - nút "Gửi lại": chỉ hiện và chỉ chạy khi lần gửi gần nhất bị lỗi; đơn đối tác đã xác nhận mà vận đơn còn Sẵn sàng thì máy chủ từ chối
+    (gửi lại sẽ đưa đơn XECA về "Chờ đối tác xác nhận" và gỡ tài xế). Chặng 1 đã xuất kho: vẫn chỉ gửi lại báo xuất kho. Vận đơn đã huỷ
+    mà lệnh huỷ chưa tới XECA: gửi lại được.
 - Hàm mới của `xeca.link`: `list_tab`, `tab_counts`, `cancel_rejected`, `reopen_rejected`, `resend_rejected`, `resend_ship_report`.
 
 - Không cần sửa ngoài gói: chỉ dùng hàm có sẵn của Lilog (`tp.order.reset_status` / `cancel`, `wh.inventory.release` / `cancel`).

@@ -38,6 +38,16 @@ describe('XECA event — kiểm tra envelope, trùng, thứ tự', () => {
         await assert.rejects(handleEvent(fakeDb([]), env('transport_request.accepted')), e => e.code === 'UNKNOWN_ORDER' && e.http === 404);
     });
 
+    // YCBS-03 Gói H: mã vận đơn không phải số (vd "VD-2001" của dữ liệu thử XECA) trước đây ra NaN -> lỗi SQL -> 500, XECA gửi lại mãi.
+    it('should answer 404 "không có vận đơn" for an invalid order id, without querying', async () => {
+        for (const id of ['VD-2001', 'VD-APP', '0', '-5', '5.5', '12abc', '99999999999']){
+            const db = fakeDb([['SELECT * FROM xeca_link', () => { throw new Error('không được truy vấn'); }]]);
+            await assert.rejects(handleEvent(db, env('transport_request.accepted', {source_id: id})),
+                e => e instanceof EventError && e.code === 'UNKNOWN_ORDER' && e.http === 404 && /Không có vận đơn/.test(e.details[0]), id);
+            assert.ok(!db.calls.some(c => /FROM xeca_link/.test(c.sql)), id);
+        }
+    });
+
     it('should treat old seq as duplicate and a gap as 409 (XECA retries later)', async () => {
         const link = [{tp_order: 5, inventory: 9, leg: 1, last_seq: 3}];
         const db = fakeDb([['SELECT * FROM xeca_link', link]]);

@@ -59,24 +59,26 @@ block main
               div.kt-font-danger(v-if="r.ship_report_pending", style="white-space:normal; max-width:260px;")
                 b Đã xuất kho trên Lilog, XECA chưa nhận báo xuất kho
                 div Lý do: {{r.ship_report_error}}
-                button.btn.btn-sm.btn-warning.mt-1(@click="resendShipReport(r)", :disabled="busy",
+                button.btn.btn-sm.btn-warning.mt-1(v-if="canShip", @click="resendShipReport(r)", :disabled="busy",
                   title="Gửi lại lần báo xuất kho mới nhất. XECA nhận khi tài xế XECA đã nhận việc (bước 6). Không xuất thêm, tồn kho không đổi") Gửi lại báo xuất kho
             td.kt-font-danger(style="max-width:320px; font-size:12px;") {{r.last_error}}
             td {{fmt(r.updated_at)}}
             td(style="white-space:nowrap;")
               //- Đơn bị đối tác từ chối (quyết định 2, 3): Huỷ / Sửa và gửi lại / Gửi lại không sửa (bắt buộc lý do).
-              template(v-if="r.xeca_status === 'rejected' && r.tp_order_status !== 99")
+              template(v-if="canCreate && r.xeca_status === 'rejected' && r.tp_order_status !== 99")
                 button.btn.btn-sm.btn-danger.mr-1(@click="cancelRejected(r)", :disabled="busy", title="Huỷ vận đơn; nhả lô đang giữ; phiếu do màn Tạo yêu cầu XECA tạo thì huỷ cả phiếu") Huỷ
                 button.btn.btn-sm.btn-brand.mr-1(v-if="r.tp_order_status === 20", @click="reopenRejected(r)", :disabled="busy", title="Về Nháp (giữ lô), sửa trên form vận đơn rồi bấm Thử lại") Sửa và gửi lại
                 button.btn.btn-sm.btn-brand.mr-1(v-if="r.tp_order_status === 1", @click="continueRequest(r)", title="Đã sửa xong: giữ lô còn thiếu, chuyển Sẵn sàng, gửi lại XECA") Thử lại
                 button.btn.btn-sm.btn-outline-brand.mr-1(v-if="r.tp_order_status === 20", @click="resendRejected(r)", :disabled="busy", title="Gửi lại nguyên vận đơn, bắt buộc lý do") Gửi lại không sửa
               template(v-else)
-                button.btn.btn-sm.btn-danger.mr-1(v-if="r.cancel_unfinished", @click="cancelRejected(r)", :disabled="busy", title="Lần huỷ trước dừng giữa chừng: nhả lô còn giữ") Huỷ
-                button.btn.btn-sm.btn-brand.mr-1(v-else-if="r.tp_order_status === 1", @click="continueRequest(r)", title="Vận đơn còn nháp: giữ lô (chặng 2) rồi chuyển Sẵn sàng") Thử lại
-                button.btn.btn-sm.btn-outline-brand.mr-1(v-else-if="r.tp_order_status !== 99", @click="resend(r)") Gửi lại
-              button.btn.btn-sm.btn-outline-warning.mr-1(v-if="r.leg === 1 && r.tab === 'confirmed'", @click="closeShortage(r)") Chốt chênh lệch
-              //- Xuất kho / in tờ khai chỉ khi đối tác đã xác nhận (Gói H §3.4 — máy chủ cũng chặn).
-              template(v-if="r.leg === 1 && r.xeca_request_id && r.tab === 'confirmed'")
+                button.btn.btn-sm.btn-danger.mr-1(v-if="canCreate && r.cancel_unfinished", @click="cancelRejected(r)", :disabled="busy", title="Lần huỷ trước dừng giữa chừng: nhả lô còn giữ") Huỷ
+                button.btn.btn-sm.btn-brand.mr-1(v-else-if="canCreate && r.tp_order_status === 1", @click="continueRequest(r)", title="Vận đơn còn nháp: giữ lô (chặng 2) rồi chuyển Sẵn sàng") Thử lại
+                //- Chỉ khi lần gửi gần nhất bị lỗi; đơn đối tác đã xác nhận thì không (máy chủ cũng chặn — lib/link-status.js resendBlock).
+                button.btn.btn-sm.btn-outline-brand.mr-1(v-else-if="canManage && r.can_resend", @click="resend(r)", title="Lần gửi gần nhất bị lỗi — gửi lại") Gửi lại
+              button.btn.btn-sm.btn-outline-warning.mr-1(v-if="canShip && r.leg === 1 && r.tab === 'confirmed'", @click="closeShortage(r)") Chốt chênh lệch
+              //- Xuất kho / in tờ khai chỉ khi đối tác đã xác nhận (Gói H §3.4 — máy chủ cũng chặn) và người xem có quyền
+              //- "XECA - Xuất kho, in tờ khai"; không có quyền thì hiện ghi chú thay cho nút.
+              template(v-if="canShip && r.leg === 1 && r.xeca_request_id && r.tab === 'confirmed'")
                 //- Bật integ.xeca.require_driver_accepted: chưa có tài xế XECA nhận việc thì không có nút (máy chủ cũng chặn).
                 span.kt-font-warning.kt-font-bold(v-if="!reported(r) && r.driver_wait", style="font-size:12px;") Chờ tài xế XECA nhận việc
                 template(v-else-if="!reported(r)")
@@ -87,6 +89,8 @@ block main
                   button.btn.btn-sm.btn-brand.mr-1(@click="printTokhai(r)", title="XECA cấp số và trả bản in 02 liên") In tờ khai
                   button.btn.btn-sm.btn-outline-brand.mr-1(@click="toggleDiff(r)", title="Tài xế báo chênh lệch: nhập lại kho tổng phần chênh từng lô") Nhập lại phần chênh
                   button.btn.btn-sm.btn-outline-secondary(@click="sendLotUpdate(r)", title="Sau khi sửa lô / hạn dùng trên phiếu") Gửi lại lô / HSD
+              div.kt-font-muted(v-if="!canShip && r.leg === 1 && r.xeca_request_id && r.tab === 'confirmed'", style="font-size:12px; white-space:normal;")
+                | Xuất kho, in tờ khai: cần quyền «XECA - Xuất kho, in tờ khai»
           tr(v-if="diff && diff.tp_order === r.tp_order")
             td(colspan="9")
               div.mb-2 Nhập lại kho tổng phần chênh (giữ lô, hạn dùng gốc; ghi nhận ngay). XECA sẽ huỷ tờ khai cũ — in tờ khai mới, thu hồi 02 liên cũ.
@@ -115,7 +119,7 @@ block script
   script.
     var app = new Vue({
       el: '#vueapp',
-      data: {
+      data: {canShip: #{canShip ? 'true' : 'false'}, canCreate: #{canCreate ? 'true' : 'false'}, canManage: #{canManage ? 'true' : 'false'},
         rows: [], filter: '', busy: false, diff: null, tab: 'confirmed', counts: {waiting: 0, rejected: 0, confirmed: 0, other: 0},
         tabs: [{key: 'waiting', text: 'Chờ đối tác xác nhận'}, {key: 'rejected', text: 'Đối tác từ chối'},
           {key: 'confirmed', text: 'Đã xác nhận'}, {key: 'other', text: 'Chưa gửi / đã huỷ'}]},

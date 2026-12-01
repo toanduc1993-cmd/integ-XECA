@@ -90,30 +90,59 @@ describe('YCBS-03 Gói H — model xeca.link: danh sách theo thẻ, số đếm
     });
 });
 
-describe('YCBS-03 Gói H (phương án A) — cờ dòng: chờ tài xế XECA nhận việc, lệch kho', () => {
+describe('YCBS-03 Gói H — nút "Gửi lại" chỉ khi lần gửi gần nhất bị lỗi; đơn đã xác nhận thì không', () => {
     const shipped = {leg: 1, shipped_report_no: 1, shipped_lines: [{source_line_id: '11', lot: 'A', qty: 3}]};
-    it('should flag a shipped leg-1 order whose stock report XECA has not taken', () => {
+    it('should allow resend only after a failed send, never re-sending a confirmed order as an update', () => {
+        assert.match(S.resendBlock(null), /chưa gửi sang XECA/);
+        assert.match(S.resendBlock({leg: 2, xeca_status: 'waiting_confirm', xeca_request_id: 'r'}, 20), /không lỗi/);
+        assert.equal(S.resendBlock({leg: 2, xeca_status: null, last_error: 'PROVIDER_NOT_CONFIGURED'}, 20), null, 'chưa gửi được lần nào');
+        assert.equal(S.resendBlock({leg: 2, xeca_status: 'waiting_confirm', xeca_request_id: 'r', last_error: 'mạng'}, 20), null);
+        assert.match(S.resendBlock({leg: 2, xeca_status: 'rejected', xeca_request_id: 'r', last_error: 'x'}, 20), /Gửi lại không sửa/);
+        for (const st of ['confirmed', 'scheduled', 'hn_accepted', 'assigned']){
+            assert.match(S.resendBlock({leg: 2, xeca_status: st, xeca_request_id: 'r', last_error: 'transport_request.shipped: QTY_MISMATCH'}, 20),
+                /Đối tác đã xác nhận — gửi lại sẽ đưa đơn XECA về "Chờ đối tác xác nhận" và gỡ tài xế/, st);
+        }
+        assert.equal(S.resendBlock({leg: 2, xeca_status: 'confirmed', xeca_request_id: 'r', last_error: 'huỷ chưa tới'}, 99), null, 'gửi lại lệnh huỷ');
+    });
+
+    it('should resend the stock report of a shipped leg-1 order only while XECA has not taken it', () => {
+        assert.match(S.resendBlock(Object.assign({xeca_status: 'hn_accepted', xeca_request_id: 'r'}, shipped), 20), /XECA đã nhận báo xuất kho/);
+        assert.equal(S.resendBlock(Object.assign({xeca_status: 'hn_accepted', ship_report_error: 'BÁO XUẤT KHO: LOCKED'}, shipped), 20), null);
         assert.equal(S.shipReportPending(Object.assign({ship_report_error: 'LOCKED'}, shipped)), true);
         assert.equal(S.shipReportPending(Object.assign({ship_report_error: 'LOCKED'}, shipped, {shipped_lines: []})), false);
         assert.equal(S.shipReportPending(shipped), false);
     });
 
     function model(rows, setting){
+        const calls = [];
         const m = Object.create(require('../models/xeca.link').prototype);
-        m.pool = {query: async sql => (/FROM res_setting/.test(sql) ? {rowCount: setting ? 1 : 0, rows: setting ? [{_value: setting}] : []} : {rows: rows(sql)})};
-        return {m};
+        m.pool = {query: async (sql, params) => {
+            calls.push({sql, params});
+            if (/FROM res_setting/.test(sql)) return {rowCount: setting ? 1 : 0, rows: setting ? [{_value: setting}] : []};
+            return {rows: rows(sql)};
+        }};
+        return {m, calls};
     }
 
-    it('should flag rows: waiting for the XECA driver (setting on), stock report not taken', async () => {
+    it('should refuse "Gửi lại" on the server for a confirmed order and when nothing failed', async () => {
+        const {m} = model(() => [{leg: 2, xeca_status: 'hn_assigned', xeca_request_id: 'r', last_error: 'x', order_status: 20}]);
+        await assert.rejects(m.resend(8), /Đối tác đã xác nhận/);
+        const ok = model(() => [{leg: 2, xeca_status: 'waiting_confirm', xeca_request_id: 'r', last_error: null, order_status: 20}]);
+        await assert.rejects(ok.m.resend(8), /không cần gửi lại/);
+    });
+
+    it('should flag rows: waiting for the XECA driver (setting on), stock report not taken, resend allowed', async () => {
         const rows = () => [
             {tp_order: 1, leg: 1, xeca_status: 'hn_assigned', xeca_request_id: 'r', tp_order_status: 20, shipped_report_no: 0},
             {tp_order: 2, leg: 1, xeca_status: 'hn_accepted', xeca_request_id: 'r', tp_order_status: 20, shipped_report_no: 0, driver_accepted_at: '2026-12-01T03:00:00Z'},
-            Object.assign({tp_order: 3, xeca_status: 'scheduled', xeca_request_id: 'r', tp_order_status: 20, ship_report_error: 'BÁO XUẤT KHO: LOCKED'}, shipped),
+            Object.assign({tp_order: 3, xeca_status: 'scheduled', xeca_request_id: 'r', tp_order_status: 20, ship_report_error: 'BÁO XUẤT KHO: LOCKED',
+                last_error: 'BÁO XUẤT KHO: LOCKED'}, shipped),
+            {tp_order: 4, leg: 2, xeca_status: 'confirmed', xeca_request_id: 'r', tp_order_status: 20, last_error: 'x'},
         ];
         const on = await model(rows, 'true').m.list_tab({tab: 'confirmed'});
-        assert.deepEqual(on.map(r => [r.tp_order, r.require_driver, r.driver_wait, r.ship_report_pending]),
-            [[1, true, true, false], [2, true, false, false], [3, true, false, true]]);
+        assert.deepEqual(on.map(r => [r.tp_order, r.require_driver, r.driver_wait, r.ship_report_pending, r.can_resend]),
+            [[1, true, true, false, false], [2, true, false, false, false], [3, true, false, true, true], [4, true, false, false, false]]);
         const off = await model(rows, 'false').m.list_tab({tab: 'confirmed'});
-        assert.deepEqual(off.map(r => [r.require_driver, r.driver_wait]), [[false, false], [false, false], [false, false]]);
+        assert.deepEqual(off.map(r => [r.require_driver, r.driver_wait]), [[false, false], [false, false], [false, false], [false, false]]);
     });
 });

@@ -112,7 +112,8 @@ function render(view, perm){
     return function(req, res, next){
         try {
             req.required(perm);
-            res.render(`integ-xeca:${view}`);
+            // Quyền của người xem: trang ẩn nút mà người đó không được làm (máy chủ vẫn kiểm) — YCBS-03 Gói H.
+            res.render(`integ-xeca:${view}`, {canShip: !!req.allowTo(p.SHIP), canCreate: !!req.allowTo(p.CREATE), canManage: !!req.allowTo(p.MANAGE)});
         } catch (e){
             next(e);
         }

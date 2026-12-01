@@ -25,6 +25,7 @@ function fakeDb(state){
         }
         if (sql.startsWith('SELECT id, code FROM product')) return params[0].map(id => ({id, code: 'SP' + id}));
         if (sql.startsWith("SELECT id FROM wh_warehouse WHERE type = 'blackhole'")) return [{id: 1}];
+        if (sql.startsWith('SELECT code, name FROM wh_warehouse')) return [{code: 'HN', name: 'Kho tổng Hà Nội'}];
         if (sql.startsWith('SELECT id, unit, quantity FROM wh_inventory_line WHERE inventory')) {
             return written[written.length - 1].lines.map((l, i) => ({id: 5000 + i, unit: l.unit, quantity: l.quantity}));
         }
@@ -46,6 +47,7 @@ function fakeDb(state){
             if (name === 'product') return {get_base_unit: async () => ({id: 1})};
             if (name === 'wh.inventory') return {
                 ship: async (id, lines) => {
+                    if (state.shipError) throw new Error(state.shipError);
                     for (const l of lines){
                         shipped.push(l);
                         const cur = state.lines.find(x => x.id === l.id);
@@ -309,6 +311,19 @@ describe('YCBS-03 Gói H — chưa có xác nhận của đối tác thì không
         const db = fakeDb({link: Object.assign(baseLink(), {xeca_status: 'waiting_confirm', shipped_report_no: 1}), lines: []});
         await assert.rejects(sendLotUpdate(db, 5, enqueue(db)), e => e.code === 'NOT_CONFIRMED');
         await assert.rejects(returnDiff(db, {}, 5, [{source_line_id: '11', lot: 'A', qty: 1}], enqueue(db)), e => e.code === 'NOT_CONFIRMED');
+    });
+});
+
+describe('YCBS-03 Gói H — thủ kho chưa được gán kho tổng: câu báo nói rõ kho và cách gán', () => {
+    it('should name the warehouse when Lilog refuses for lack of the ship permission, and not report to XECA', async () => {
+        const state = {link: baseLink(), lines: [{id: 11, inventory: 9, product: 501, status: LINE_STATUS.NEW, unit: 3, quantity: 2, qty_base: 2}],
+            stock: {501: [lot(901, 1, 100)]}, shipError: 'Bạn không có quyền Xác nhận ship'};
+        const db = fakeDb(state);
+        await assert.rejects(shipOut(db, {}, 5, enqueue(db)), e => e instanceof ShipOutError && e.code === 'WAREHOUSE_PERMISSION'
+            && /^Bạn không có quyền Xác nhận ship tại kho HN \(Kho tổng Hà Nội\) — nhờ quản trị gán tài khoản vào kho này/.test(e.details[0]));
+        assert.equal(db.jobs.length, 0, 'không báo XECA');
+        const other = fakeDb(Object.assign({}, state, {link: baseLink(), shipError: 'lỗi khác'}));
+        await assert.rejects(shipOut(other, {}, 5, enqueue(other)), e => !(e instanceof ShipOutError) && e.message === 'lỗi khác');
     });
 });
 

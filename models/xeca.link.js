@@ -75,11 +75,17 @@ class XecaLink extends Model {
         throw new Error('xeca.link không ghi trực tiếp');
     }
 
+    /**
+     * "Gửi lại" — chỉ khi lần gửi gần nhất bị lỗi; đơn đối tác đã xác nhận thì từ chối (lib/link-status.js resendBlock). Đơn bị đối tác
+     * từ chối: gửi lại phải có lý do + lịch sử (YCBS-03 Gói H, quyết định 3) — dùng resend_rejected.
+     */
     async resend(tpOrderId){
-        // Đơn bị đối tác từ chối: gửi lại phải có lý do + lịch sử (YCBS-03 Gói H, quyết định 3) — dùng resend_rejected.
-        const link = (await this.pool.query('SELECT xeca_status FROM xeca_link WHERE tp_order = $1', [parseInt(tpOrderId, 10)])).rows[0];
-        if (link && link.xeca_status === linkStatus.REJECTED) throw new Error('Đối tác đã từ chối — dùng "Gửi lại không sửa" (nhập lý do) hoặc "Sửa và gửi lại"');
-        await require('../worker').resend(this.db, parseInt(tpOrderId, 10));
+        const id = parseInt(tpOrderId, 10);
+        const link = (await this.pool.query(
+            'SELECT k.*, o.status AS order_status FROM xeca_link k LEFT JOIN tp_order o ON o.id = k.tp_order WHERE k.tp_order = $1', [id])).rows[0];
+        const block = linkStatus.resendBlock(link, link && link.order_status);
+        if (block) throw new Error(block);
+        await require('../worker').resend(this.db, id);
         return {ok: true};
     }
 
@@ -173,10 +179,11 @@ class XecaLink extends Model {
         return rows.map(r => Object.assign(r, {tab, status_text: linkStatus.statusText(r.xeca_status, r.partner),
             // Huỷ dừng giữa chừng (§10 c): vận đơn đã huỷ mà còn giữ lô — hiện cảnh báo + nút "Huỷ" làm tiếp.
             cancel_unfinished: r.tp_order_status === rejected.TP.CANCELLED && r.has_held,
-            // Bước 4.3 (phương án A): chờ tài xế XECA nhận việc thay cho nút "Xuất kho XECA" (khi bật thiết lập); lệch kho.
+            // Bước 4.3 (phương án A): chờ tài xế XECA nhận việc thay cho nút "Xuất kho XECA" (khi bật thiết lập); lệch kho; "Gửi lại".
             require_driver: requireDriver,
             driver_wait: requireDriver && r.leg === 1 && !r.driver_accepted_at && !linkStatus.shipReported(r),
-            ship_report_pending: linkStatus.shipReportPending(r)}));
+            ship_report_pending: linkStatus.shipReportPending(r),
+            can_resend: !linkStatus.resendBlock(r, r.tp_order_status)}));
     }
 
     /** Số đếm từng thẻ (cùng bộ lọc với danh sách): {waiting, rejected, confirmed, other}. */
