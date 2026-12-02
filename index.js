@@ -7,6 +7,7 @@ const {KEYS} = require('./lib/settings');
 const dropCheck = require('./lib/drop-check');
 const {handleEvent, EventError} = require('./lib/handlers');
 const {hubStock, StockError} = require('./lib/hub-stock');
+const installer = require('./lib/install');
 
 /**
  * Tích hợp XECA Kho vận (ADR XK-0002/0003; PLAN-lilog-btcom-tich-hop-xeca).
@@ -22,8 +23,8 @@ const root = {
     models: ['xeca.hub', 'xeca.link', 'xeca.event.inbox', 'xeca.lot.proposal'],
 };
 
-root.install = async function(db){
-    const Setting = db.getModel('res.setting');
+/** Thiết lập của gói (mô tả dưới 200 ký tự — cột res_setting.description cho 250; kiểm thử test_install.js). */
+function settingDefs(){
     const base = {category: 'integ.xeca', module: 'integ-xeca'};
     const settings = [
         {id: KEYS.PROVIDER, name: 'XECA - Service Provider', description: 'ID bản ghi System → Service Providers (class xeca-khovan)', datatype: 'string', _value: 'xeca-khovan'},
@@ -42,8 +43,9 @@ root.install = async function(db){
             datatype: 'string', _value: 'false'},
         // YCBS-03 Gói J: bật SAU khi XECA Kho vận đã bật gửi sự kiện báo thiếu (xeca-khovan.lilog.pickup_shortage_events) cùng chế độ.
         {id: KEYS.SHORTAGE_MODE, name: 'XECA - Tài xế báo thiếu ở bước 7: cách nhập lại kho tổng',
-            description: 'off (mặc định) = chỉ ghi lịch sử, báo thủ kho, nhập lại tay; approve = thủ kho bấm "Duyệt nhập lại" hoặc "Không đồng ý" ' +
-                'trên màn Vận đơn gửi XECA; auto = tự nhập lại ngay dưới tài khoản dịch vụ (cần gán tài khoản dịch vụ vào kho tổng)',
+            // Giải thích đầy đủ: HDSD_Lilog_BTCOM_Module_XECA.md mục 5a.
+            description: 'off (mặc định) = ghi lịch sử, báo thủ kho, nhập lại tay; approve = thủ kho duyệt nhập lại; auto = tự nhập lại. ' +
+                'Đặt giống thiết lập XECA. Chi tiết: hướng dẫn Lilog, mục 5a',
             datatype: 'string', _value: 'off'},
         // YCBS-03 Gói C (2.1.0): số kiện. Bật SAU khi XECA Kho vận đợt 2 đã lên (XECA cũ không nhận trường handover_packs).
         {id: KEYS.HANDOVER_PACKS_INPUT, name: 'XECA - Nhập "Tổng số kiện thực giao" khi "Xuất kho XECA"',
@@ -52,22 +54,40 @@ root.install = async function(db){
             datatype: 'string', _value: 'false'},
         {id: KEYS.BLOCK_MISSING_PACK, name: 'XECA - Chặn tạo yêu cầu khi mặt hàng thiếu quy cách đóng gói',
             description: 'true = không tạo yêu cầu XECA khi có mặt hàng thiếu quy cách (số đơn vị một thùng); false (mặc định) = chỉ cảnh báo. ' +
-                'Bật sau khi BTCOM bổ sung xong danh mục (bản kê thiếu quy cách — lệnh xuat-ban-ke.js)',
+                'Bật khi BTCOM bổ sung xong danh mục (lệnh xuat-ban-ke.js)',
             datatype: 'string', _value: 'false'},
     ];
-    for (const s of settings){
-        await Setting.write(Object.assign({}, base, s), {write_only: true});
-    }
+    return settings.map(s => Object.assign({}, base, s));
+}
+
+/** Các bước cài đặt ghi vào cơ sở dữ liệu: mỗi thiết lập một bước (một thiết lập lỗi không chặn thiết lập khác), rồi kiểm cột migration. */
+function installSteps(db){
+    const Setting = db.getModel('res.setting');
+    return settingDefs().map(s => [`thiết lập ${s.id}`, () => Setting.write(s, {write_only: true})])
+        .concat([['kiểm tra cột do migration của gói thêm', () => installer.checkMigrationColumns(db.pool)]]);
+}
+
+/**
+ * Cài đặt (lib/install.js): mỗi bước tự bắt lỗi, làm tiếp bước sau; lưu trạng thái integ.xeca.install_status; lỗi thì báo người có quyền
+ * integ_xeca_manage. KHÔNG ném lỗi — gói không bao giờ làm Lilog ngừng khởi động.
+ * @param {Array} [extra] bước chạy trước (init(): menu, hàng đợi)
+ */
+root.install = async function(db, extra = []){
+    return installer.install(db, extra.concat(installSteps(db)), db.app && db.app.logger);
 };
+root.settingDefs = settingDefs;
 
 const providers = require('template-core/services/providers');
 providers.register_file(path.resolve(__dirname, './providers/xeca-khovan'));
 
 const worker = require('./worker');
 root.init = function(app){
-    registerNav();
-    root.install(app.db).catch(err => app.logger.error({err: err.message}, 'integ-xeca install failed'));
-    worker.listen(app.db);
+    // Menu và hàng đợi là bước cài đặt như các bước khác: lỗi thì ghi lại, Lilog vẫn khởi động (trước đây registerNav() ném lỗi làm hỏng
+    // khởi động của cả Lilog). Bước đầu chạy đồng bộ ngay trong init() như cũ.
+    root.install(app.db, [
+        ['menu Vận chuyển → XECA', registerNav],
+        ['hàng đợi gửi vận đơn và nhận sự kiện', () => worker.listen(app.db)],
+    ]).catch(err => app.logger.error({err: err.message}, 'integ-xeca install failed')); // install() không ném; phòng hờ
 };
 
 // ─── Webhook nhận sự kiện (không dùng session — xác thực bằng token của provider) ───────────
@@ -122,6 +142,15 @@ root.router.use(function(req, res, next){
     res.locals.moduleName = modTransport.name;
     next();
 });
+/** Khung cảnh báo "cài đặt chưa hoàn tất" trên mọi màn Vận chuyển → XECA (views/_install-banner.pug) tới khi cài đặt lại thành công. */
+function installBanner(req, res, next){
+    installer.readStatus(req.db).then(s => {
+        res.locals.xecaInstall = installer.bannerOf(s);
+        next();
+    }, () => next());
+}
+root.router.use(installBanner);
+root.installBanner = installBanner;
 function render(view, perm){
     return function(req, res, next){
         try {

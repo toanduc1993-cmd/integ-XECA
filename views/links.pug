@@ -13,6 +13,7 @@ block subheader
         option(value="2") Chặng 2 (Kho trung chuyển → Bưu điện)
       button.btn.btn-sm.btn-brand(@click="load") Tải lại
 block main
+  include _install-banner.pug
   //- YCBS-03 Gói H: bốn thẻ theo trạng thái phía XECA (lib/link-status.js); mặc định "Đã xác nhận". Thẻ "Chưa gửi / đã huỷ" không tính
   //- vào ba thẻ chính. Số đếm cùng bộ lọc chặng / lỗi gửi với danh sách.
   ul.nav.nav-tabs.nav-tabs-line.mb-0

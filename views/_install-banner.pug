@@ -1,0 +1,16 @@
+//- Gói integ-XECA cài đặt chưa hoàn tất (lib/install.js, thiết lập integ.xeca.install_status). Hiện trên MỌI màn Vận chuyển → XECA
+//- tới khi Lilog khởi động lại và cài đặt thành công. v-pre: lỗi gốc có thể chứa "{{" — Vue của trang không được dịch. Chi tiết lỗi gốc chỉ hiện cho người có quyền "XECA - Gửi lại yêu cầu, xử lý lỗi tích hợp".
+if xecaInstall
+  .alert.alert-danger.mb-3(role="alert", data-integ-xeca-install="failed", v-pre)
+    .alert-text
+      strong= xecaInstall.text
+      if canManage
+        div.mt-1.small
+          | Phiên bản gói #{xecaInstall.version} · cài đặt lúc #{xecaInstall.at}
+          ul.mb-0.mt-1
+            each f in xecaInstall.failed
+              li
+                | Bước "#{f.step}": #{f.error}
+                if f.code
+                  |  (mã #{f.code})
+        div.small Sửa lỗi rồi khởi động lại Lilog — khung này tự mất khi cài đặt thành công. Hướng dẫn Lilog, mục 11.
