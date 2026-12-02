@@ -18,7 +18,8 @@ Gói C (YC3-04, mục 5) — số kiện **lấy từ Lilog** (quyết định B
 - **Migration mới** `migrations/1796400000000_integ-xeca-ycbs03-goi-c.js` (chỉ DDL): `xeca_link.handover_packs INTEGER`.
 - **Cấu hình mới:** `integ.xeca.handover_packs_input` (mặc định `false`) — ô "Tổng số kiện thực giao" (số nguyên) cạnh nút "Xuất kho XECA", gửi
   kèm mọi lần báo xuất kho (`handover_packs`); `integ.xeca.block_missing_pack` (mặc định `false`) — không tạo yêu cầu XECA khi có mặt hàng thiếu quy cách.
-- Chi tiết đơn hàng trên "Vận đơn gửi XECA": số kiện từng dòng = `qty_box` (dòng gốc cộng dòng tách), tổng, "Thực giao", đánh dấu "chưa có số kiện".
+- Chi tiết đơn hàng trên "Vận đơn gửi XECA": số kiện từng dòng = `qty_box` (dòng gốc cộng dòng tách), tổng, "Thực giao", đánh dấu "chưa có số kiện". **Chỉ khi bật** `integ.xeca.handover_packs_input`
+  (sửa khi chốt bản 02/12/2026: trước đó hiện cả khi tắt); tắt thì hàm `order_detail` không trả số kiện, màn hình như khi chưa có Gói C.
 - Kiểm thử `test/test_packs.js` (sinh ba tệp mẫu `test/fixtures/goi-c/` dùng chung với XECA); sửa `test_order_detail.js`.
 
 Bảo vệ bước cài đặt (ghi chú phát hành đợt 2 mục K) — đi cùng đợt phát hành:

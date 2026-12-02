@@ -135,10 +135,13 @@ describe('YCBS-03 Gói C — đường thật: "Xuất kho XECA" có "Tổng s�
 });
 
 describe('YCBS-03 Gói C — chi tiết đơn hàng trên Lilog: số kiện lấy thẳng qty_box', () => {
+    // packsOn: thiết lập integ.xeca.handover_packs_input (mặc định bật trong các ca dưới; ca tắt truyền false).
     function detailDb(s){
-        return {pool: {query: async (sql) => {
+        const packsOn = s.packsOn !== false;
+        return {pool: {query: async (sql, p) => {
             const t = sql.trim();
-            const rows = t.startsWith('SELECT id, code, status, drop_point') ? [{id: 901, code: 'VD-THU-C1', status: 20}]
+            const rows = t.startsWith('SELECT _value FROM res_setting') ? (p[0] === 'integ.xeca.handover_packs_input' && packsOn ? [{_value: 'true'}] : [])
+                : t.startsWith('SELECT id, code, status, drop_point') ? [{id: 901, code: 'VD-THU-C1', status: 20}]
                 : t.startsWith('SELECT * FROM xeca_link') ? [s.link]
                     : t.startsWith('SELECT id, code, source, destination FROM wh_inventory') ? [{id: 9, code: 'TRF.THU.C1', source: 100, destination: 173}]
                         : t.startsWith('SELECT DISTINCT ON (l.id)') ? s.rows : [];
@@ -166,5 +169,26 @@ describe('YCBS-03 Gói C — chi tiết đơn hàng trên Lilog: số kiện l�
         const d = await orderDetail(detailDb({link: {tp_order: 901, leg: 1, inventory: 9, shipped_report_no: 0},
             rows: [row({box_family: 1.25}), row({id: 129, box_family: 0.83})]}), 901);
         assert.deepEqual(d.lines.map(l => l.packs), ['1,25', '0,83']);
+    });
+
+    it('tắt integ.xeca.handover_packs_input: không gửi số kiện (cột "Số kiện", tổng, "Thực giao", chữ đỏ ẩn) — như khi chưa có Gói C', async () => {
+        const d = await orderDetail(detailDb({packsOn: false, link: {tp_order: 901, leg: 1, inventory: 9, shipped_report_no: 0, handover_packs: 3},
+            rows: [row(), row({id: 128, product: 503, product_code: 'MUOI1', box_product: null, box_family: null})]}), 901);
+        assert.equal(d.packs_enabled, false);
+        for (const l of d.lines) for (const k of ['qty_box', 'packs', 'missing_pack']) assert.equal(k in l, false, `${l.product_code}: ${k}`);
+        for (const k of ['packs', 'packs_text', 'missing_pack', 'handover_packs']) assert.equal(k in d.total, false, k);
+        assert.deepEqual([d.total.quantity, d.lines.length], [50, 2], 'số lượng, khối lượng vẫn đủ');
+    });
+
+    it('bật: có cờ packs_enabled cho màn hình', async () => {
+        const d = await orderDetail(detailDb({link: {tp_order: 901, leg: 1, inventory: 9, shipped_report_no: 0}, rows: [row()]}), 901);
+        assert.equal(d.packs_enabled, true);
+    });
+
+    it('màn "Vận đơn gửi XECA": cột, ô tổng số kiện chỉ hiện khi packs_enabled', () => {
+        const pug = fs.readFileSync(path.join(__dirname, '..', 'views', 'links.pug'), 'utf8');
+        assert.match(pug, /th\(v-if="details\[r\.tp_order\]\.packs_enabled"\) Số kiện/);
+        assert.match(pug, /td\(v-if="details\[r\.tp_order\]\.packs_enabled", style="white-space:nowrap;"\)\n\s+span\(v-if="!l\.missing_pack"\)/);
+        assert.match(pug, /th\(v-if="details\[r\.tp_order\]\.packs_enabled", style="white-space:nowrap;"\)\n\s+span \{\{details\[r\.tp_order\]\.total\.packs_text/);
     });
 });

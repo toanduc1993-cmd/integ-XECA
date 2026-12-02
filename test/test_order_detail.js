@@ -33,8 +33,9 @@ describe('YCBS-03 — chi tiết đơn hàng trên "Vận đơn gửi XECA" (Gó
         const d = await orderDetail(db, '47');
         assert.deepEqual(d.lines.map(l => [l.product_code, l.product_name, l.unit, l.quantity, l.weight, l.lots]),
             [['GAO25', 'Gạo 25kg', 'Bao', 2, 50, []], ['DAU1L', 'Dầu ăn 1L', 'Thùng', 3, 36, []]]);
-        // YCBS-03 Gói C: số kiện Lilog (dòng thử không có qty_box -> không có tổng).
-        assert.deepEqual(d.total, {quantity: 5, weight: 86, packs: null, packs_text: '', missing_pack: ['GAO25', 'DAU1L'], handover_packs: null});
+        // YCBS-03 Gói C tắt (mặc định, integ.xeca.handover_packs_input chưa bật): tổng chỉ có số lượng, khối lượng — như khi chưa có Gói C.
+        assert.deepEqual(d.total, {quantity: 5, weight: 86});
+        assert.equal(d.packs_enabled, false);
         assert.equal(d.lot_mode, null);
         assert.deepEqual(d.destination, {kind: 'hub', name: 'Kho Nghi Lộc', code: 'SN', partner: 'Sao Nghệ', address: 'Khối 3, Nghi Lộc, Nghệ An',
             receiver_name: 'Lê Văn Nam', receiver_phone: '0905123456'});
