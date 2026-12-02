@@ -21,6 +21,20 @@ Gói C (YC3-04, mục 5) — số kiện **lấy từ Lilog** (quyết định B
 - Chi tiết đơn hàng trên "Vận đơn gửi XECA": số kiện từng dòng = `qty_box` (dòng gốc cộng dòng tách), tổng, "Thực giao", đánh dấu "chưa có số kiện".
 - Kiểm thử `test/test_packs.js` (sinh ba tệp mẫu `test/fixtures/goi-c/` dùng chung với XECA); sửa `test_order_detail.js`.
 
+Bảo vệ bước cài đặt (ghi chú phát hành đợt 2 mục K) — đi cùng đợt phát hành:
+
+- **Cài đặt theo bước có tên, không bao giờ làm Lilog ngừng khởi động** (`lib/install.js`): menu Vận chuyển → XECA, hàng đợi, mỗi thiết lập một
+  bước, bước mới **kiểm tra cột do migration của gói thêm** (chỉ đọc). Bước lỗi: ghi nhật ký `integ-xeca install failed ở bước "…"`, làm tiếp.
+  Trước đây: một thiết lập lỗi bỏ qua mọi thiết lập sau, chỉ một dòng nhật ký; thiếu module `transport` làm Lilog không khởi động được.
+- **Cấu hình mới** `integ.xeca.install_status` (gói tự ghi, không sửa tay): phiên bản, thời điểm, bước lỗi, lỗi gốc; `{"ok":true}` khi cài đặt xong.
+- **Khung đỏ** "Gói tích hợp XECA cài đặt chưa hoàn tất: bước … lỗi. Báo quản trị Lilog." trên cả bốn màn Vận chuyển → XECA (`views/_install-banner.pug`),
+  chi tiết lỗi gốc cho người có quyền `integ_xeca_manage`; tự mất khi khởi động lại và cài đặt thành công.
+- **Chuông** cho người có quyền `integ_xeca_manage` và tài khoản quản trị, một lần cho mỗi lỗi mới.
+- Mô tả thiết lập rút dưới 200 ký tự: `integ.xeca.pickup_shortage_mode` (234 → 170), `integ.xeca.block_missing_pack` (202 → 174); giải thích dài ở
+  hướng dẫn sử dụng Lilog (mục 5a, mục "Số kiện").
+- Kiểm thử `test/test_install.js` (bước tự bắt lỗi, trạng thái, khung đỏ, chuông, độ dài tên và mô tả mọi thiết lập, danh sách cột khớp migration).
+- Không có migration mới.
+
 ## v2.0.0 — chưa phát hành (YCBS-03 đợt 1)
 
 Gói A (YC3-07, mục 2.5 của XECA-KV-YCBS-03-XK01 v1.2) — người nhận tại bưu điện khi tạo lệnh giao chặng 2. Gói H, J của đợt 1 bổ sung

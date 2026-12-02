@@ -9,6 +9,7 @@ block subheader
     .kt-subheader__toolbar
       button.btn.btn-sm.btn-brand(@click="edit({active: true})") + Thêm kho trung chuyển
 block main
+  include _install-banner.pug
   .kt-portlet
     .kt-portlet__body.kt-portlet__body--fit
       table.table.table-striped
