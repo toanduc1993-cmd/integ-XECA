@@ -20,7 +20,7 @@ Gói là một module của Lilog, không phải chủ dữ liệu của module 
    trong Lilog (ngoài gói)" để đội Lilog làm. Không gán đè prototype / method của model module khác; chỉ dùng API công khai
    (`core.modules.get(...)`, `nav.register`, `db.on('<model>:<event>')`).
 3. **Không `require` ra ngoài gói** (`../transport`, `../../../config`). Module khác lấy qua `core.modules.get(...)` lúc chạy.
-4. Kiểm tự động: `test/test_module_boundary.js` quét `index.js`, `worker.js`, `auth.js`, `lib/`, `models/`, `providers/`, `migrations/`.
+4. Kiểm tự động: `test/test_module_boundary.js` quét `index.js`, `worker.js`, `auth.js`, `lib/`, `models/`, `providers/`, `scripts/`, `migrations/`.
    Thêm thư mục mã chạy mới thì thêm vào danh sách quét.
 
 ### Ngoại lệ đóng băng: `scripts/setup-xeca.js`
