@@ -22,6 +22,18 @@ Gói C (YC3-04, mục 5) — số kiện **lấy từ Lilog** (quyết định B
   (sửa khi chốt bản 02/12/2026: trước đó hiện cả khi tắt); tắt thì hàm `order_detail` không trả số kiện, màn hình như khi chưa có Gói C.
 - Kiểm thử `test/test_packs.js` (sinh ba tệp mẫu `test/fixtures/goi-c/` dùng chung với XECA); sửa `test_order_detail.js`.
 
+Ranh giới module (sửa sau `v2.1.0-rc.1`, đi vào `v2.1.0-rc.2`):
+
+- `lib/install.js` `saveStatus`: ghi `integ.xeca.install_status` qua model `res.setting` (trước đó `UPDATE res_setting` thẳng — bảng của lõi).
+  Hành vi không đổi.
+- **Migration `1796113476493_integ-xeca-ycbs03-goi-h` bỏ câu vá dữ liệu** (`UPDATE xeca_link SET ship_report_error = last_error …`), chỉ còn DDL.
+  Phần chép dữ liệu chuyển sang **script chạy tay** `scripts/ycbs03-goi-h-loi-bao-xuat-kho.js` (mặc định chạy thử, `--apply` mới ghi, chỉ ghi
+  `xeca_link`). **Đội Lilog: chạy script sau `npm run migrate`** (README "Script chạy một lần khi lên bản"). DB đã chạy migration bản cũ
+  (LAB, rc.1) không cần chạy lại migration; chạy script cũng không đổi gì thêm.
+- Kiểm thử mới `test/test_module_boundary.js` (mã chạy chỉ ghi SQL thẳng vào `xeca_*`; migration chỉ DDL), `test/test_goi_h_script.js`;
+  `test/test_install.js` giả lập model `res.setting` như lõi và kiểm không có câu ghi thẳng `res_setting`.
+- `CLAUDE.md` mới: quy tắc ranh giới module, migration. **Còn lại:** `scripts/setup-xeca.js` vẫn ghi thẳng bảng module khác — chưa sửa.
+
 Bảo vệ bước cài đặt (ghi chú phát hành đợt 2 mục K) — đi cùng đợt phát hành:
 
 - **Cài đặt theo bước có tên, không bao giờ làm Lilog ngừng khởi động** (`lib/install.js`): menu Vận chuyển → XECA, hàng đợi, mỗi thiết lập một

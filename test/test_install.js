@@ -32,11 +32,6 @@ function fakeDb({columns = installer.MIGRATION_COLUMNS.xeca_link, failSetting = 
         if (/^SELECT _value FROM res_setting/.test(text)){
             return settings.has(params[0]) ? {rows: [{_value: settings.get(params[0])}], rowCount: 1} : {rows: [], rowCount: 0};
         }
-        if (/^UPDATE res_setting SET _value/.test(text)){
-            if (!settings.has(params[0])) return {rowCount: 0};
-            settings.set(params[0], params[1]);
-            return {rowCount: 1};
-        }
         if (/FROM account a LEFT JOIN account_role/.test(text)){
             assert.equal(params[0], '%,integ_xeca_manage,%', 'lọc theo quyền integ_xeca_manage');
             assert.match(text, /a\.admin IS TRUE OR/, 'tài khoản quản trị có mọi quyền');
@@ -47,10 +42,12 @@ function fakeDb({columns = installer.MIGRATION_COLUMNS.xeca_link, failSetting = 
     const db = {
         pool, app: {logger: log},
         getModel(name){
-            if (name === 'res.setting') return {write: async s => {
+            // Giống model res.setting của lõi: write_only chỉ tạo khi chưa có; write thường tạo hoặc cập nhật theo id.
+            if (name === 'res.setting') return {write: async (s, opts = {}) => {
                 if (s.id === failSetting) throw Object.assign(new Error('value too long for type character varying(250)'), {code: '22001'});
                 if (String(s.description || '').length > 250) throw Object.assign(new Error('value too long for type character varying(250)'), {code: '22001'});
-                if (!settings.has(s.id)) settings.set(s.id, s._value);
+                if (opts.write_only && settings.has(s.id)) return;
+                settings.set(s.id, s._value);
             }};
             if (name === 'sys.notification') return {write: async n => { notices.push(n); }};
             throw new Error('model chưa giả lập: ' + name);
@@ -143,7 +140,14 @@ describe('Trạng thái cài đặt, khung cảnh báo, báo người quản lý
         assert.equal(f.notices.length, n);
     });
 
-    it('chưa có thiết lập trạng thái: tạo mới (UPDATE không trúng dòng nào thì ghi thiết lập)', async () => {
+    it('lưu trạng thái chỉ qua model res.setting, không ghi thẳng bảng res_setting (ranh giới module)', async () => {
+        const f = fakeDb({status: {ok: false, failed: [{step: 'cũ', error: 'x'}]}});
+        await installer.install(f.db, [['ổn', () => {}]], f.log);
+        assert.equal(f.status().ok, true, 'đã có trạng thái: ghi đè qua model');
+        assert.ok(!f.sql.some(t => /^\s*(INSERT|UPDATE|DELETE)\b[\s\S]*\bres_setting\b/i.test(t)), 'không có câu ghi SQL thẳng vào res_setting');
+    });
+
+    it('chưa có thiết lập trạng thái: tạo mới qua model', async () => {
         const f = fakeDb();
         assert.ok(!f.settings.has(installer.STATUS_KEY));
         await installer.install(f.db, [['ổn', () => {}]], f.log);
