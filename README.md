@@ -51,7 +51,7 @@ Module là một gói npm riêng (SPEC-integ-xeca-tach-goi trong repo `xeca-khov
   core.modules.get('transport').permissions.CREATE_ORDER
   ```
 - Tên gói `@liberico-ai/<id>` phải khớp `id: 'integ-xeca'` trong `index.js` (lõi kiểm lúc boot): tên view `integ-xeca:…`, quyền `integ_xeca_*` theo id.
-- **Ranh giới module:** gói chỉ ghi SQL thẳng vào bảng của chính nó (`xeca_*`). Dữ liệu của module khác hay lõi (`wh_*`, `tp_*`, `res_*`, `account`, `role`…) chỉ thay đổi qua model / hàm của module đó (`res.setting.write`, `wh.inventory.ship`…). Không sửa code của module khác hay core. `test/test_module_boundary.js` kiểm tự động. Chi tiết và ngoại lệ còn lại: `CLAUDE.md`.
+- **Ranh giới module:** gói chỉ ghi SQL thẳng vào bảng của chính nó (`xeca_*`). Dữ liệu của module khác hay lõi (`wh_*`, `tp_*`, `res_*`, `account`, `role`…) chỉ thay đổi qua model / hàm của module đó (`res.setting.write`, `wh.inventory.ship`…). Không sửa code của module khác hay core. `test/test_module_boundary.js` kiểm tự động. Ngoại lệ duy nhất (đóng băng): `scripts/setup-xeca.js` — xem `CLAUDE.md`.
 - **Bảng mới / đổi bảng:** migration đặt trong `migrations/` của gói, tên theo quy tắc Lilog (tiền tố thời điểm tạo ms, kebab-case), chỉ DDL trên `xeca_*`, idempotent (`IF NOT EXISTS`), **không vá dữ liệu**. Cần chép / sửa dữ liệu khi lên bản thì viết script trong `scripts/` (mặc định chạy thử, `--apply` mới ghi). Script cập nhật của Lilog chép migration sang `migrations/` của Lilog. Cần code của gói thì `require('@liberico-ai/integ-xeca/lib/…')`.
 - **Ngoài gói (thuộc Lilog):** `wh.inventory.close_shortage` + quyền `wh_inv_close_shortage`, sửa `o_cancel` (warehouse); `transport/providers/xeca.js`, `tp.order.wh.permissions()`, phần XECA trong `tp.dispatch`/`tp.order`. Cần đổi ở đó → gửi yêu cầu đội Lilog.
 
@@ -90,7 +90,7 @@ Sau bước 1–2 bên dưới (bật module, chạy migration), script `scripts
 
 Thêm hub mới trên màn *Kho trung chuyển* (hoặc thêm kho nguồn) thì **chạy lại script** để gán `svc-xeca` vào kho đó.
 
-> **Lưu ý ranh giới module:** script này còn ghi SQL thẳng vào bảng của module khác (kho, vận chuyển, tài khoản, vai trò, thiết lập) — vi phạm quy tắc ở `CLAUDE.md`, sẽ chuyển sang model của từng module. Chỉ chạy khi dựng môi trường, có người kiểm kết quả chạy thử.
+> **Ngoại lệ ranh giới module — đóng băng:** script này ghi SQL thẳng vào bảng của module khác (kho, vận chuyển, tài khoản, vai trò, thiết lập). Không chuyển sang model được (model tài khoản của Lilog tự mở transaction riêng, không cho bỏ quyền admin khi cập nhật), nên giữ làm ngoại lệ duy nhất và **không sửa** (test khoá nội dung). Lý do và quy định: `CLAUDE.md`. Chỉ chạy khi dựng môi trường, có người kiểm kết quả chạy thử.
 
 Chạy từ **thư mục gốc Lilog** (config đọc từ `./config`, đổi bằng `--config`). Script mặc định **chạy thử**; phải có `--apply` mới ghi. Toàn bộ nằm trong 1 transaction. Chạy lại nhiều lần không sinh dữ liệu trùng.
 

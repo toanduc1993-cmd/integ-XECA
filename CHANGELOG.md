@@ -32,7 +32,10 @@ Ranh giới module (sửa sau `v2.1.0-rc.1`, đi vào `v2.1.0-rc.2`):
   (LAB, rc.1) không cần chạy lại migration; chạy script cũng không đổi gì thêm.
 - Kiểm thử mới `test/test_module_boundary.js` (mã chạy chỉ ghi SQL thẳng vào `xeca_*`; migration chỉ DDL), `test/test_goi_h_script.js`;
   `test/test_install.js` giả lập model `res.setting` như lõi và kiểm không có câu ghi thẳng `res_setting`.
-- `CLAUDE.md` mới: quy tắc ranh giới module, migration. **Còn lại:** `scripts/setup-xeca.js` vẫn ghi thẳng bảng module khác — chưa sửa.
+- `CLAUDE.md` mới: quy tắc ranh giới module, migration.
+- `scripts/setup-xeca.js` giữ làm **ngoại lệ đóng băng** (không chuyển sang model được: model tài khoản của Lilog tự mở transaction riêng,
+  không cho bỏ quyền admin khi cập nhật). Hành vi không đổi; thêm khối chú thích đầu file. `test_module_boundary.js` quét cả `scripts/`,
+  khoá nội dung file bằng SHA-256 và danh sách bảng được ghi.
 
 Bảo vệ bước cài đặt (ghi chú phát hành đợt 2 mục K) — đi cùng đợt phát hành:
 

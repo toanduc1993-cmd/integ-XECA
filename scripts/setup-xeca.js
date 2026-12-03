@@ -1,4 +1,12 @@
 /**
+ * ĐÓNG BĂNG — NGOẠI LỆ RANH GIỚI MODULE (CLAUDE.md, quyết định 03/12/2026)
+ * Script này ghi SQL thẳng vào bảng của module khác (wh_warehouse, wh_location, tp_carrier, role, account, account_role, res_party,
+ * wh_warehouse_user, wh_storer_user, res_setting). Không chuyển sang model được vì:
+ *  - model `user` (system) tự mở kết nối + transaction riêng trong write(), không nhận _client → mất "một transaction, lỗi thì rollback";
+ *  - model `user` bỏ trường `admin` khi cập nhật → không bỏ được quyền admin của tài khoản dịch vụ qua model.
+ * Quy định: KHÔNG sửa file này (kể cả thêm câu ghi mới). test/test_module_boundary.js khoá nội dung bằng SHA-256.
+ * Cần đổi → Arch Lead duyệt, viết script mới đúng ranh giới (qua model), rồi bỏ script này.
+ *
  * Cấu hình phía Lilog BTCOM cho tích hợp XECA Kho vận (bước B trong README module integ-xeca).
  *
  * Việc làm (idempotent — chạy lại không tạo trùng):

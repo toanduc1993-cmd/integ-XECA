@@ -23,9 +23,19 @@ Gói là một module của Lilog, không phải chủ dữ liệu của module 
 4. Kiểm tự động: `test/test_module_boundary.js` quét `index.js`, `worker.js`, `auth.js`, `lib/`, `models/`, `providers/`, `migrations/`.
    Thêm thư mục mã chạy mới thì thêm vào danh sách quét.
 
-**Ngoại lệ còn lại (phải sửa):** `scripts/setup-xeca.js` (chạy tay khi dựng môi trường) còn ghi thẳng `wh_warehouse`,
-`wh_location`, `tp_carrier`, `role`, `account`, `account_role`, `res_party`, `wh_warehouse_user`, `wh_storer_user`, `res_setting`.
-Không thêm câu ghi mới kiểu này; khi sửa script thì chuyển sang model của từng module.
+### Ngoại lệ đóng băng: `scripts/setup-xeca.js`
+Script chạy tay khi dựng môi trường, ghi thẳng `wh_warehouse`, `wh_location`, `tp_carrier`, `role`, `account`, `account_role`,
+`res_party`, `wh_warehouse_user`, `wh_storer_user`, `res_setting`. **Không chuyển sang model được** (quyết định 03/12/2026):
+- model `user` (module system) tự mở kết nối + transaction riêng trong `write()`, không nhận `_client` → script mất tính
+  "một transaction, lỗi thì rollback hết";
+- model `user` bỏ trường `admin` khi cập nhật → không bỏ được quyền admin của tài khoản dịch vụ qua model.
+
+Quy định:
+- **Đóng băng: không sửa file này**, kể cả thêm câu ghi mới. `test/test_module_boundary.js` khoá nội dung bằng SHA-256 và danh sách
+  bảng được ghi — sửa là test đỏ.
+- Cần đổi → Arch Lead duyệt, viết script mới đúng ranh giới (qua model; phần tài khoản cần đội Lilog bổ sung hàm trong module
+  system), rồi bỏ script này. Không cập nhật SHA-256 trong test để "cho qua".
+- Không thêm ngoại lệ thứ hai.
 
 ## Migration
 - Đặt trong `migrations/`, tên theo quy tắc Lilog (tiền tố thời điểm ms, kebab-case). Lilog chép sang `migrations/` của Lilog.
