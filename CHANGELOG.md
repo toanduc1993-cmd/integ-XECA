@@ -8,7 +8,7 @@ Nhánh `dot-3/ycbs03`, gồm toàn bộ `v2.1.1`. **XECA Kho vận đợt 3 lên
 mặc định tắt; tắt hết thì dữ liệu gửi XECA giống hệt 2.1.1 (tệp mẫu Gói C không đổi). Ghi chú phát hành:
 `xecakhovan/docs/xeca/spec/GHI-CHU-PHAT-HANH-ycbs03-dot-3.md`.
 
-- **Vì sao 2.2.0 (minor):** thêm trường không bắt buộc `qty_box_source` trên dòng hàng gửi XECA (việc 12).
+- **Vì sao 2.2.0 (minor):** thêm trường không bắt buộc `qty_box_source` trên dòng hàng gửi XECA (việc 12), sự kiện mới `transport_request.receiver_updated` (Gói D), cổng mới `journal` (Gói F); hai migration chỉ DDL.
 
 Phần 2 — việc Lilog chuyển về gói (đặc tả `xecakhovan/docs/xeca/spec/SPEC-ycbs03-dot3-phan-2-viec-lilog-ve-goi.md`):
 
@@ -23,6 +23,27 @@ Phần 2 — việc Lilog chuyển về gói (đặc tả `xecakhovan/docs/xeca/
   kiện mà mặt hàng có quy cách -> gói tính, gửi kèm `qty_box_source: "package"`; màn hình hiện "(gói tính)".
 - Sửa: chi tiết đơn hàng không mất dòng hàng khi dòng gốc bị huỷ sau "Chốt chênh lệch" (phần đã nhận nằm ở dòng tách).
 - Kiểm thử mới: `test_close_returned.js`, `test_packs_origin.js`, `test_packs_packaging.js` (tệp mẫu `test/fixtures/dot3-goi-tinh/` dùng chung với XECA).
+
+Phần 3 — các gói tính năng (đặc tả trong `xecakhovan/docs/xeca/spec/SPEC-ycbs03-dot3-goi-*.md`). Mọi thiết lập mặc định `false`:
+
+- **Gói I (mục 7.1–7.3)** — `integ.xeca.out_detail_table`: tạo yêu cầu chặng 2 từ phiếu xuất kho có sẵn hiện bảng mặt hàng (mã, tên, số
+  lượng, đơn vị, quy cách, số kiện Lilog, khối lượng, lô / hạn dùng **dự kiến** FEFO), dòng Tổng, tô đỏ dòng thiếu quy cách / hạn dùng /
+  khối lượng. Chỉ đọc. Số kiện là số Lilog (không "2 thùng + 1 chai").
+- **Gói D (mục 6.4)** — `integ.xeca.receiver_update`; **migration mới** `1796600000000_integ-xeca-dot3-goi-d.js` (chỉ DDL):
+  `xeca_link.receiver_override JSONB`. Nút "Đổi người nhận" (vận đơn chặng 2 đã khoá trên Lilog): lưu người nhận mới ở bảng của gói, lịch sử
+  vận đơn, gửi sự kiện mới `transport_request.receiver_updated` (**XECA đợt 3 phải lên trước**). Phiếu in / dữ liệu gửi sau đó dùng người nhận mới.
+  Không ghi bảng của Lilog, không việc ngoài gói.
+- **Gói E phần 1 (mục 9.1)** — `integ.xeca.in_transit_screen` (đổi xong **khởi động lại Lilog** để menu hiện): menu và màn "Hàng đang đi
+  đường" theo mặt hàng / theo vận đơn, lọc chặng, kho trung chuyển, mặt hàng, ngày xuất; xuất Excel dạng CSV UTF-8. Không có đơn chờ đối tác
+  xác nhận / bị từ chối / đã huỷ. Tắt: không menu, trang và CSV trả 404.
+- **Gói E phần 2 (mục 9.2)** — `integ.xeca.in_transit_location` (chỉ bật khi XECA đợt 3 đã lên): cột "Vị trí (XECA)" gọi cổng mới
+  `kv.request.locations` theo lô 200 vận đơn; XECA lỗi thì phần 1 vẫn hiện kèm "Chưa lấy được vị trí từ XECA, bấm tải lại".
+- **Gói F (mục 10.1)** — cổng mới `GET /integ/xeca/:provider/journal` (cùng mã thông báo của provider, ≤ 31 ngày): nhật ký nhập xuất kho
+  trung chuyển cho màn "Tồn kho trung chuyển" của XECA; cổng tra tồn trả thêm `items_per_box`, `held` (lô đang giữ hết vẫn có dòng). Chỉ đọc.
+- **Việc nhỏ (mục 19)** — `integ.xeca.links_by_owner`: "Vận đơn gửi XECA" chỉ hiện vận đơn của chủ hàng được gán (`wh.storer.user.mine`),
+  có ô chọn chủ hàng khi được gán từ hai chủ hàng (quyết định 8 của Gói H để sau).
+- Kiểm thử mới: `test_out_detail.js`, `test_receiver_update.js`, `test_in_transit.js`, `test_hub_journal.js`, `test_links_by_owner.js`
+  (tệp mẫu dùng chung với XECA: `test/fixtures/dot3-goi-d/`, `dot3-goi-e/`, `dot3-goi-f/`). Gói 368/368 cả giờ Việt Nam và UTC.
 
 ## v2.1.1 — chưa phát hành (sửa lỗi kiểm thử lab 03/12/2026)
 
