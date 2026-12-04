@@ -2,6 +2,29 @@
 
 Mỗi tag một mục. Ghi rõ: migration mới, cấu hình mới (setting, provider, `config.modules`), thay đổi cần Lilog sửa ngoài gói.
 
+## v2.1.1 — chưa phát hành (sửa lỗi kiểm thử lab 03/12/2026)
+
+Bản vá trên `v2.1.0` (nhánh `sua-loi/2.1.1`, nhãn thử `v2.1.1-rc.1`). Đi cùng XECA Kho vận `ycbs03-rc.3`; hai bản **không phụ thuộc nhau** —
+lên chính thức gói trước hoặc cùng lúc. Ghi chú phát hành cho đội kỹ thuật: `xecakhovan/docs/xeca/spec/GHI-CHU-PHAT-HANH-ycbs03-rc.3-integ-xeca-2.1.1.md`.
+
+- **Vì sao 2.1.1 (patch):** chỉ sửa lỗi; dữ liệu gửi / nhận XECA không đổi.
+- **Không có migration mới, không có thiết lập mới, không có quyền mới, không có script chạy tay.**
+- "Xuất kho XECA" (lỗi 4): ẩn nút và máy chủ từ chối (`PAST_PICKUP`) khi tài xế XECA đã nhận hàng (trạng thái XECA từ `picked_up`) mà
+  dòng chưa có báo xuất kho có dòng — trước đây bấm được, xuất thêm làm lệch tồn. `lib/link-status.js` `SHIP_OUT_STATUSES`, `shipOutBlock`.
+- Tạo yêu cầu XECA (lỗi 5): mặt hàng thiếu khối lượng (`product.weight` trống / ≤ 0) bị chặn **trước khi** lập phiếu, vận đơn (cả màn tạo
+  mới và màn gửi phiếu xuất kho có sẵn). Vận đơn gửi XECA bị lỗi, chưa tới XECA (chưa có `xeca_request_id`, có `last_error`, Nháp / Sẵn sàng)
+  có nút **"Huỷ"** (cùng hàm `cancel_rejected`: về Nháp → huỷ → nhả lô → huỷ phiếu do gói tạo), lịch sử "XECA: huỷ vận đơn gửi XECA bị lỗi
+  (chưa tới XECA)"; thiếu khối lượng thì nhắc bổ sung rồi "Gửi lại".
+- "Chốt chênh lệch" (lỗi 6): chỉ hiện khi chặng 1 đã "Xuất kho XECA", XECA đã nhập kho trung chuyển (`closed` / `completed` / `archived`) và
+  phiếu còn dòng đã xuất chưa nhận. Màn hình gọi hàm mới `xeca.link.close_shortage` (quyền `integ_xeca_ship`), hàm kiểm điều kiện rồi gọi
+  `wh.inventory.close_shortage` của Lilog như trước (Lilog vẫn kiểm `wh_inv_close_shortage`, lý do bắt buộc). Không ghi bảng của Lilog.
+- Tự gửi lại sau lỗi (lỗi 7): lỗi mạng có mã ngắn (ECONNREFUSED, ENOTFOUND…) ghi kèm câu lỗi gốc ở mọi lần thử; "Không đồng ý báo thiếu" gửi
+  được thì xoá lỗi cũ. Thêm kiểm thử cả vòng lỗi → tự gửi lại → thành công, hai chiều.
+- Hộp thoại (lỗi 8): `views/_dialog.pug` (`xecaDialog`) thay `prompt()` / `confirm()` trên "Vận đơn gửi XECA" và "Đề xuất đổi lô từ đối tác".
+  Huỷ ở hộp ghi chú "Duyệt" đề xuất đổi lô nay **không duyệt** (trước đây vẫn duyệt với ghi chú rỗng).
+- Kiểm thử mới / sửa: `test_ship_out.js`, `test_link_status.js`, `test_request.js`, `test_cancel_rejected.js`, `test_worker.js`, `test_packs.js`,
+  mới `test_dialog.js`.
+
 ## v2.1.0 — chưa phát hành (YCBS-03 đợt 2)
 
 Phát hành cùng đợt 1: cài **sau** v2.0.0 (hoặc thẳng v2.1.0 nếu đợt 1 chưa lên), và **sau** XECA Kho vận đợt 2. Mọi hành vi mới bật bằng
