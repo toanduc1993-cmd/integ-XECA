@@ -188,6 +188,9 @@ class XecaLink extends Model {
         return rows.map(r => Object.assign(r, {tab, handover_packs_input: handoverInput, status_text: linkStatus.statusText(r.xeca_status, r.partner),
             // Huỷ dừng giữa chừng (§10 c): vận đơn đã huỷ mà còn giữ lô — hiện cảnh báo + nút "Huỷ" làm tiếp.
             cancel_unfinished: r.tp_order_status === rejected.TP.CANCELLED && r.has_held,
+            // Lỗi kiểm thử lab 03/12/2026 số 5: gửi XECA bị lỗi, chưa tới XECA (vd thiếu khối lượng) — nút "Huỷ"; thiếu khối lượng thì nhắc cách sửa.
+            can_cancel_unsent: rejected.unsentFailed(r, r.tp_order_status),
+            missing_weight: rejected.unsentFailed(r, r.tp_order_status) && /thiếu khối lượng/.test(r.last_error),
             // Bước 4.3 (phương án A): chờ tài xế XECA nhận việc thay cho nút "Xuất kho XECA" (khi bật thiết lập); lệch kho; "Gửi lại".
             require_driver: requireDriver,
             driver_wait: requireDriver && r.leg === 1 && !r.driver_accepted_at && !linkStatus.shipReported(r),

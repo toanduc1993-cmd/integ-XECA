@@ -161,6 +161,20 @@ describe('YCBS-03 Gói H — nút "Gửi lại" chỉ khi lần gửi gần nh�
         assert.match(r[2].ship_out_block, /^Đơn XECA đang ở "Đang về kho Sao Nghệ" — tài xế XECA đã nhận hàng/);
     });
 
+    it('should offer "Huỷ" for orders whose send failed before reaching XECA, with a hint for missing weight (lỗi lab 03/12 số 5)', async () => {
+        const rows = () => [
+            {tp_order: 1, leg: 1, xeca_status: null, xeca_request_id: null, tp_order_status: 20, last_error: 'XECA_PAYLOAD_INVALID | Dòng SP1: thiếu khối lượng (kg)'},
+            {tp_order: 2, leg: 2, xeca_status: null, xeca_request_id: null, tp_order_status: 1, last_error: 'TẠO YÊU CẦU: lỗi giữ lô'},
+            {tp_order: 3, leg: 1, xeca_status: 'confirmed', xeca_request_id: 'r', tp_order_status: 20, last_error: 'x'},
+            {tp_order: 4, leg: 1, xeca_status: null, xeca_request_id: null, tp_order_status: 99, last_error: 'y'},
+        ];
+        const r = await model(rows, 'false').m.list_tab({tab: 'other'});
+        assert.deepEqual(r.map(x => [x.tp_order, x.can_cancel_unsent, x.missing_weight]), [[1, true, true], [2, true, false], [3, false, false], [4, false, false]]);
+        const pug = fs.readFileSync(path.join(__dirname, '..', 'views', 'links.pug'), 'utf8');
+        assert.match(pug, /button[^\n]*\(v-if="canCreate && r\.can_cancel_unsent", @click="cancelRejected\(r\)"/);
+        assert.match(pug, /div\.kt-font-muted\(v-if="r\.missing_weight"[^)]*\) Bổ sung khối lượng trên danh mục sản phẩm/);
+    });
+
     it('should show the "Xuất kho XECA" button only when ship_out_block is empty (màn "Vận đơn gửi XECA")', () => {
         const pug = fs.readFileSync(path.join(__dirname, '..', 'views', 'links.pug'), 'utf8');
         const i = pug.indexOf(') Xuất kho XECA');
