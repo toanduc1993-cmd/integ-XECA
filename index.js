@@ -61,6 +61,11 @@ function settingDefs(){
             description: 'true = kho trung chuyển nhập kho xong thì gói tự chốt phần đã nhập lại kho tổng còn treo trên phiếu chuyển kho, ' +
                 'lý do ghi mã phiếu nhập trả; false (mặc định) = như cũ',
             datatype: 'string', _value: 'false'},
+        // YCBS-03 đợt 3 (Phần 2, việc 11 — C2, C3). Bật khi đã bật số kiện (Gói C); không đổi kiểu dữ liệu gửi XECA.
+        {id: KEYS.PACKS_BY_ORIGIN, name: 'XECA - Số kiện báo xuất kho theo dòng gốc',
+            description: 'true = số kiện gửi XECA khi báo xuất kho lấy theo dòng gốc gói lưu lúc xuất kho, chia cho các lô, tổng đúng số Lilog ' +
+                'của dòng gốc; false (mặc định) = cộng các dòng tách như cũ',
+            datatype: 'string', _value: 'false'},
     ];
     return settings.map(s => Object.assign({}, base, s));
 }
