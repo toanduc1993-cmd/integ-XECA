@@ -92,6 +92,11 @@ function settingDefs(){
             description: 'true = màn Hàng đang đi đường thêm cột bước, bên đang giữ hàng, người giữ, mốc gần nhất, cảnh báo chậm lấy từ XECA. ' +
                 'Bật sau khi XECA đợt 3 đã lên',
             datatype: 'string', _value: 'false'},
+        // YCBS-03 đợt 3, việc nhỏ (mục 19; quyết định 8 của Gói H để sau).
+        {id: KEYS.LINKS_BY_OWNER, name: 'XECA - Vận đơn gửi XECA theo chủ hàng',
+            description: 'true = màn Vận đơn gửi XECA chỉ hiện vận đơn của chủ hàng được gán cho người dùng, có ô lọc chủ hàng. ' +
+                'false (mặc định) = mọi chủ hàng',
+            datatype: 'string', _value: 'false'},
     ];
     return settings.map(s => Object.assign({}, base, s));
 }

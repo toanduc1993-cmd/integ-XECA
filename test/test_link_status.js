@@ -60,7 +60,11 @@ describe('YCBS-03 Gói H — model xeca.link: danh sách theo thẻ, số đếm
     function model(rows){
         const calls = [];
         const m = Object.create(XecaLink.prototype);
-        m.pool = {query: async (sql, params) => { calls.push({sql, params}); return {rows: rows(sql)}; }};
+        // Đọc thiết lập (đợt 3: integ.xeca.links_by_owner, mặc định tắt) không tính vào danh sách câu truy vấn.
+        m.pool = {query: async (sql, params) => {
+            if (/FROM res_setting/.test(sql)) return {rowCount: 0, rows: []};
+            calls.push({sql, params}); return {rows: rows(sql)};
+        }};
         return {m, calls};
     }
 
@@ -120,6 +124,8 @@ describe('YCBS-03 Gói H — nút "Gửi lại" chỉ khi lần gửi gần nh�
         const calls = [];
         const m = Object.create(require('../models/xeca.link').prototype);
         m.pool = {query: async (sql, params) => {
+            // Thiết lập đợt 3 integ.xeca.links_by_owner giữ tắt (kiểm riêng ở test_links_by_owner.js); không tính vào danh sách câu truy vấn.
+            if (/FROM res_setting/.test(sql) && params[0] === 'integ.xeca.links_by_owner') return {rowCount: 0, rows: []};
             calls.push({sql, params});
             if (/FROM res_setting/.test(sql)) return {rowCount: setting ? 1 : 0, rows: setting ? [{_value: setting}] : []};
             return {rows: rows(sql)};

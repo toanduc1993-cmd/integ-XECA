@@ -86,7 +86,7 @@ class XecaLink extends Model {
             // YCBS-03 đợt 3, Gói E phần 1: "Hàng đang đi đường" (chỉ đọc).
             in_transit: auth.VIEW.id,
             // YCBS-03 Gói H (quyết định 7): quyền tạo yêu cầu XECA + kiểm chủ hàng; hàm của Lilog tự kiểm quyền đổi trạng thái.
-            list_tab: auth.VIEW.id, tab_counts: auth.VIEW.id, order_detail: auth.VIEW.id,
+            list_tab: auth.VIEW.id, tab_counts: auth.VIEW.id, owners: auth.VIEW.id, order_detail: auth.VIEW.id,
             cancel_rejected: auth.CREATE.id, reopen_rejected: auth.CREATE.id, resend_rejected: auth.CREATE.id,
         };
     }
@@ -176,16 +176,42 @@ class XecaLink extends Model {
     }
 
     /**
+     * YCBS-03 đợt 3, việc nhỏ (mục 19): phạm vi chủ hàng khi bật integ.xeca.links_by_owner — chủ hàng người dùng được gán
+     * (wh.storer.user.mine của Lilog; người có quyền mọi chủ hàng thì mọi chủ hàng); chọn một chủ hàng thì chỉ chủ hàng đó (nếu được gán).
+     * Tắt (mặc định): null — không lọc, như 2.1.1.
+     * @returns {Promise<number[]|null>}
+     */
+    async _ownerScope(owner){
+        if (!(await settings.readBool(this, settings.KEYS.LINKS_BY_OWNER))) return null;
+        const mine = (await this.db.getModel('wh.storer.user', this.context).mine()).map(s => Number(s.id));
+        const pick = owner != null && owner !== '' ? Number(owner) : null;
+        return pick != null ? mine.filter(id => id === pick) : mine;
+    }
+
+    _ownerWhere(ids, params){
+        if (!ids) return '';
+        params.push(ids);
+        return ` AND o.owner = ANY($${params.length}::int[])`;
+    }
+
+    /** Ô lọc chủ hàng của màn "Vận đơn gửi XECA": {enabled, owners: [{id, code, name}]}; tắt thì enabled false. */
+    async owners(){
+        if (!(await settings.readBool(this, settings.KEYS.LINKS_BY_OWNER))) return {enabled: false, owners: []};
+        const mine = await this.db.getModel('wh.storer.user', this.context).mine();
+        return {enabled: true, owners: mine.map(s => ({id: s.id, code: s.code, name: s.name}))};
+    }
+
+    /**
      * Vận đơn của một thẻ ({tab: waiting | rejected | confirmed | other, filter}) — cùng tên cột với danh sách cũ (tp_order_code,
      * tp_order_status, inventory_code) + tên trạng thái tiếng Việt, đối tác, lý do từ chối, còn giữ lô.
-     * Không lọc theo chủ hàng (quyết định 8 — việc để sau, như danh sách cũ).
+     * Chủ hàng: tắt integ.xeca.links_by_owner thì mọi chủ hàng (như 2.1.1); bật thì chủ hàng được gán, lọc thêm {owner} (_ownerScope).
      */
     async list_tab(args){
         const a = args || {};
         const tab = linkStatus.TABS[a.tab] ? a.tab : linkStatus.DEFAULT_TAB;
         const w = linkStatus.tabWhere(tab);
         const params = w.params.slice();
-        const extra = this._filterWhere(a.filter, params);
+        const extra = this._filterWhere(a.filter, params) + this._ownerWhere(await this._ownerScope(a.owner), params);
         const rows = (await this.pool.query(
             `SELECT k.*, o.code AS tp_order_code, o.status AS tp_order_status, i.code AS inventory_code, h.partner,
                     EXISTS (SELECT 1 FROM wh_inventory_line l WHERE l.inventory = k.inventory AND l.status = ${rejected.LINE.ON_HOLD}) AS has_held,
@@ -234,7 +260,7 @@ class XecaLink extends Model {
     async tab_counts(args){
         const a = args || {};
         const params = [];
-        const extra = this._filterWhere(a.filter, params);
+        const extra = this._filterWhere(a.filter, params) + this._ownerWhere(await this._ownerScope(a.owner), params);
         const rows = (await this.pool.query(
             `SELECT k.xeca_status, o.status AS order_status, count(*)::int AS n FROM xeca_link k LEFT JOIN tp_order o ON o.id = k.tp_order
              WHERE true${extra} GROUP BY k.xeca_status, o.status`, params)).rows;
@@ -242,7 +268,7 @@ class XecaLink extends Model {
         for (const r of rows) out[linkStatus.tabOf(r.xeca_status, r.order_status)] += r.n;
         // Gói J: số đơn tài xế báo thiếu đang chờ thủ kho duyệt (hiện nổi trên thẻ "Đã xác nhận").
         out.shortage_pending = (await this.pool.query(
-            `SELECT count(*)::int AS n FROM xeca_link k WHERE k.shortage->>'state' = 'pending'
+            `SELECT count(*)::int AS n FROM xeca_link k LEFT JOIN tp_order o ON o.id = k.tp_order WHERE k.shortage->>'state' = 'pending'
                AND (k.shortage->>'report_no')::int = COALESCE(k.shipped_report_no, 0)${extra}`, params)).rows[0].n;
         return out;
     }

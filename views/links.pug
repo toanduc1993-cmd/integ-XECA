@@ -11,6 +11,10 @@ block subheader
         option(value="error") Đang lỗi gửi
         option(value="1") Chặng 1 (HN → Kho trung chuyển)
         option(value="2") Chặng 2 (Kho trung chuyển → Bưu điện)
+      //- YCBS-03 đợt 3, việc nhỏ (mục 19): chỉ khi bật integ.xeca.links_by_owner và người dùng được gán từ hai chủ hàng.
+      select.form-control.form-control-sm.mr-2(v-if="ownerScope.enabled && ownerScope.owners.length > 1", v-model="owner", style="width:220px;", @change="load")
+        option(value="") Mọi chủ hàng của tôi
+        option(v-for="o in ownerScope.owners", :value="o.id", :key="o.id") {{o.code ? o.code + ' · ' + o.name : o.name}}
       button.btn.btn-sm.btn-brand(@click="load") Tải lại
 block main
   include _install-banner.pug
@@ -240,13 +244,15 @@ block script
     var app = new Vue({
       el: '#vueapp',
       data: {handover: {}, canShip: #{canShip ? 'true' : 'false'}, canCreate: #{canCreate ? 'true' : 'false'}, canManage: #{canManage ? 'true' : 'false'},
-        rows: [], filter: '', busy: false, diff: null, details: {}, tab: 'confirmed', counts: {waiting: 0, rejected: 0, confirmed: 0, other: 0, shortage_pending: 0},
+        rows: [], filter: '', owner: '', ownerScope: {enabled: false, owners: []}, busy: false, diff: null, details: {}, tab: 'confirmed', counts: {waiting: 0, rejected: 0, confirmed: 0, other: 0, shortage_pending: 0},
         tabs: [{key: 'waiting', text: 'Chờ đối tác xác nhận'}, {key: 'rejected', text: 'Đối tác từ chối'},
           {key: 'confirmed', text: 'Đã xác nhận'}, {key: 'other', text: 'Chưa gửi / đã huỷ'}]},
       created: function(){
         var t = (location.hash || '').replace('#', '');
         if (this.tabs.some(function(x){ return x.key === t; })) this.tab = t;
         this.load();
+        var vm = this;
+        vm.call('xeca.link', 'owners', []).then(function(s){ vm.ownerScope = s; }).catch(function(){});
       },
       methods: {
         call: function(model, method, args){
@@ -266,9 +272,11 @@ block script
         fmtDay: function(d){ if (!d) return '—'; var p = String(d).slice(0, 10).split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : d; },
         load: function(){
           var vm = this;
-          vm.call('xeca.link', 'list_tab', [{tab: vm.tab, filter: vm.filter}])
+          var a = {tab: vm.tab, filter: vm.filter}, c = {filter: vm.filter};
+          if (vm.ownerScope.enabled){ a.owner = vm.owner; c.owner = vm.owner; }
+          vm.call('xeca.link', 'list_tab', [a])
             .then(function(r){ vm.rows = r; }).catch(function(e){ toastr.error(e.message); });
-          vm.call('xeca.link', 'tab_counts', [{filter: vm.filter}])
+          vm.call('xeca.link', 'tab_counts', [c])
             .then(function(c){ vm.counts = c; }).catch(function(){});
         },
         cancelRejected: function(r){
