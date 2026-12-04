@@ -1,0 +1,38 @@
+{
+  "ok": true,
+  "warehouse": {
+    "code": "SN",
+    "name": "Kho Nghi Lộc"
+  },
+  "from": "2026-12-01",
+  "to": "2026-12-04",
+  "fetched_at": "2026-12-04T06:00:00.000Z",
+  "lines": [
+    {
+      "at": "2026-12-04T03:10:00.000Z",
+      "kind": "nhap",
+      "inventory_code": "CK61",
+      "order_code": "VD105",
+      "xeca_code": "KV1-261204-00336",
+      "product_code": "BIA330",
+      "product_name": "Bia lon",
+      "lot": "65",
+      "expired_date": "2027-06-30",
+      "qty": 48,
+      "unit": "LON"
+    },
+    {
+      "at": "2026-12-04T05:00:00.000Z",
+      "kind": "xuat",
+      "inventory_code": "XK40",
+      "order_code": "VD88",
+      "xeca_code": "KV2-261201-00321",
+      "product_code": "BIA330",
+      "product_name": "Bia lon",
+      "lot": "65",
+      "expired_date": null,
+      "qty": -12,
+      "unit": "LON"
+    }
+  ]
+}

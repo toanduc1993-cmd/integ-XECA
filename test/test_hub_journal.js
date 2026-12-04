@@ -9,6 +9,22 @@ const path = require('path');
 const {hubJournal, range} = require('../lib/hub-journal');
 const {StockError} = require('../lib/hub-stock');
 
+// Tệp mẫu câu trả lời của cổng nhật ký, dùng chung với XECA (modules/xeca-khovan/test/test_hub_inventory.js). XK_WRITE_FIXTURES=1 thì ghi lại.
+const DIR = path.join(__dirname, 'fixtures', 'dot3-goi-f');
+const XECA_DIR = path.resolve(__dirname, '../../../modules/xeca-khovan');
+function fixture(name, data){
+    const text = JSON.stringify(data, null, 2) + '\n';
+    if (process.env.XK_WRITE_FIXTURES){
+        fs.mkdirSync(DIR, {recursive: true});
+        fs.writeFileSync(path.join(DIR, `${name}.json`), text);
+        if (fs.existsSync(path.join(XECA_DIR, 'lib', 'hub-inventory.js'))){
+            fs.mkdirSync(path.join(XECA_DIR, 'test', 'fixtures', 'dot3-goi-f'), {recursive: true});
+            fs.writeFileSync(path.join(XECA_DIR, 'test', 'fixtures', 'dot3-goi-f', `${name}.json`), text);
+        }
+    }
+    assert.equal(fs.readFileSync(path.join(DIR, `${name}.json`), 'utf8'), text, `tệp mẫu ${name}`);
+}
+
 function db(rows){
     const calls = [];
     return {calls, pool: {query: async (sql, params) => {
@@ -44,11 +60,14 @@ describe('Gói F (10.1) — nhật ký nhập xuất kho trung chuyển', () => 
                 product_name: 'Bia lon', lot: '65', expired_date: '2027-06-30', qty: 48, unit: 'LON'},
             {at: '2026-12-04T05:00:00.000Z', kind: 'xuat', inventory_code: 'XK40', order_code: 'VD88', xeca_code: 'KV2-261201-00321', product_code: 'BIA330',
                 product_name: 'Bia lon', lot: '65', expired_date: null, qty: -12, unit: 'LON'}]);
+        fixture('journal_sn', Object.assign({ok: true}, r, {fetched_at: '2026-12-04T06:00:00.000Z'}));
         const q = d.calls[1];
         assert.deepEqual(q.params, [2, '2026-12-01', '2026-12-04', 2, 11, 21, 3]);
         assert.match(q.sql, /WHERE i\.destination = \$1 AND COALESCE\(i\.source, 0\) <> \$1 AND l\.status = \$7/);
         assert.match(q.sql, /WHERE i\.source = \$1 AND COALESCE\(i\.destination, 0\) <> \$1 AND l\.status IN \(\$4, \$7\)/);
         assert.match(q.sql, /AT TIME ZONE 'Asia\/Ho_Chi_Minh'\)::date BETWEEN \$2::date AND \$3::date/);
+        assert.match(q.sql, /LEFT JOIN wh_inventory_line_out lo ON lo\.line = l\.id LEFT JOIN wh_inventory_line src ON src\.id = lo\.line_source/,
+            'dòng xuất giữ lô tách theo lô đang giữ (chạy cặp bản thử 04/12: thiếu lô làm tồn đầu kỳ âm)');
         assert.ok(!/\b(INSERT|UPDATE|DELETE)\b/i.test(q.sql), 'chỉ đọc');
     });
 
