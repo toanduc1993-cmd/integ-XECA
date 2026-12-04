@@ -87,3 +87,22 @@ describe('YCBS-03 — chi tiết đơn hàng trên "Vận đơn gửi XECA" (Gó
         assert.equal(m.permissions().order_detail, m.permissions().list_tab);
     });
 });
+
+// Chạy trên cặp bản thử riêng đợt 3 (04/12/2026, VD105): sau khi phần treo được chốt (tay, hoặc gói tự đóng — đợt 3 việc 10), Lilog huỷ dòng gốc,
+// phần đã nhận ở dòng tách -> chi tiết đơn hàng không được mất dòng hàng.
+describe('Chi tiết đơn hàng — dòng gốc đã huỷ sau chốt chênh lệch vẫn hiện khi còn dòng tách', () => {
+    it('should keep a cancelled origin line that still has live split lines (câu truy vấn)', async () => {
+        const {orderDetail} = require('../lib/order-detail');
+        let sql = '';
+        const db = {pool: {query: async (s, p) => {
+            const t = s.replace(/\s+/g, ' ').trim();
+            if (t.startsWith('SELECT id, code, status, drop_point')) return {rows: [{id: 104, code: 'VD105', status: 80}]};
+            if (t.startsWith('SELECT * FROM xeca_link')) return {rows: [{tp_order: 104, inventory: 61, leg: 1, xeca_status: 'closed', shipped_report_no: 2, shipped_lines: []}]};
+            if (t.startsWith('SELECT DISTINCT ON (l.id)')){ sql = t; return {rows: [{id: 156, quantity: 24, qty_base: 24, order_qty: 72, product: 3, product_code: 'BIA330'}]}; }
+            return {rows: [], rowCount: 0};
+        }}};
+        const d = await orderDetail(db, 104);
+        assert.match(sql, /AND \(l\.status <> \$2 OR EXISTS \(SELECT 1 FROM wh_inventory_line x WHERE x\.inventory = l\.inventory AND x\.org_line_id = l\.id AND x\.id <> l\.id AND x\.status <> \$2\)\)/);
+        assert.deepEqual(d.lines.map(l => [l.product_code, l.quantity]), [['BIA330', 72]], 'số lượng lúc tạo lệnh');
+    });
+});
