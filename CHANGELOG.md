@@ -2,6 +2,28 @@
 
 Mỗi tag một mục. Ghi rõ: migration mới, cấu hình mới (setting, provider, `config.modules`), thay đổi cần Lilog sửa ngoài gói.
 
+## v2.2.0 — chưa phát hành (YCBS-03 đợt 3)
+
+Nhánh `dot-3/ycbs03`, gồm toàn bộ `v2.1.1`. **XECA Kho vận đợt 3 lên TRƯỚC** (nhận trường `qty_box_source`). Mọi hành vi mới sau thiết lập,
+mặc định tắt; tắt hết thì dữ liệu gửi XECA giống hệt 2.1.1 (tệp mẫu Gói C không đổi). Ghi chú phát hành:
+`xecakhovan/docs/xeca/spec/GHI-CHU-PHAT-HANH-ycbs03-dot-3.md`.
+
+- **Vì sao 2.2.0 (minor):** thêm trường không bắt buộc `qty_box_source` trên dòng hàng gửi XECA (việc 12).
+
+Phần 2 — việc Lilog chuyển về gói (đặc tả `xecakhovan/docs/xeca/spec/SPEC-ycbs03-dot3-phan-2-viec-lilog-ve-goi.md`):
+
+- **Việc 10 (C1)** — thiết lập mới `integ.xeca.auto_close_returned` (mặc định `false`): kho trung chuyển nhập kho xong thì gói tự gọi
+  `wh.inventory.close_shortage` cho phần đã nhập lại kho tổng còn treo trên phiếu chuyển kho (chỉ khi số còn treo bằng đúng số đã nhập lại),
+  lý do "Đã nhập lại kho tổng — phiếu NK… (XECA-NL-…)". **Tài khoản dịch vụ cần quyền `wh_inv_close_shortage`** (quản trị Lilog cấp tay —
+  `scripts/setup-xeca.js` đóng băng). Hạn chế: lịch sử phiếu Lilog vẫn ghi "Chốt chênh lệch (hao hụt)".
+- **Việc 11 (C2, C3)** — **migration mới** `1796500000000_integ-xeca-dot3-ship-origins.js` (chỉ DDL): `xeca_link.ship_origins JSONB`.
+  "Xuất kho XECA" lưu ảnh chụp dòng gốc (luôn lưu). Thiết lập mới `integ.xeca.packs_by_origin` (mặc định `false`): số kiện báo xuất kho
+  chia từ số dòng gốc, tổng đúng số Lilog (2,08 thay cho 2,09); gom dòng tách theo danh sách đã lưu.
+- **Việc 12 (C4)** — thiết lập mới `integ.xeca.packs_from_packaging` (mặc định `false`; chỉ bật khi XECA đợt 3 đã lên): dòng Lilog trống số
+  kiện mà mặt hàng có quy cách -> gói tính, gửi kèm `qty_box_source: "package"`; màn hình hiện "(gói tính)".
+- Sửa: chi tiết đơn hàng không mất dòng hàng khi dòng gốc bị huỷ sau "Chốt chênh lệch" (phần đã nhận nằm ở dòng tách).
+- Kiểm thử mới: `test_close_returned.js`, `test_packs_origin.js`, `test_packs_packaging.js` (tệp mẫu `test/fixtures/dot3-goi-tinh/` dùng chung với XECA).
+
 ## v2.1.1 — chưa phát hành (sửa lỗi kiểm thử lab 03/12/2026)
 
 Bản vá trên `v2.1.0` (nhánh `sua-loi/2.1.1`, nhãn thử `v2.1.1-rc.1`). Đi cùng XECA Kho vận `ycbs03-rc.3`; hai bản **không phụ thuộc nhau** —
