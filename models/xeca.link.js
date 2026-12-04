@@ -83,6 +83,8 @@ class XecaLink extends Model {
             close_shortage: auth.SHIP.id,
             // YCBS-03 đợt 3, Gói D: "Đổi người nhận" (quyền xử lý lỗi tích hợp, như tài liệu mục 6.4).
             update_receiver: auth.MANAGE.id,
+            // YCBS-03 đợt 3, Gói E phần 1: "Hàng đang đi đường" (chỉ đọc).
+            in_transit: auth.VIEW.id,
             // YCBS-03 Gói H (quyết định 7): quyền tạo yêu cầu XECA + kiểm chủ hàng; hàm của Lilog tự kiểm quyền đổi trạng thái.
             list_tab: auth.VIEW.id, tab_counts: auth.VIEW.id, order_detail: auth.VIEW.id,
             cancel_rejected: auth.CREATE.id, reopen_rejected: auth.CREATE.id, resend_rejected: auth.CREATE.id,
@@ -257,6 +259,12 @@ class XecaLink extends Model {
         const block = linkStatus.closeShortageBlock(link, link && link.has_unreceived);
         if (block) throw new Error(block);
         return this.db.getModel('wh.inventory', this.context).close_shortage(link.inventory, [], a.reason);
+    }
+
+    /** YCBS-03 đợt 3, Gói E phần 1: "Hàng đang đi đường" theo bộ lọc {leg, hub, product, from, to} (lib/in-transit.js). */
+    async in_transit(filter){
+        if (!(await settings.readBool(this, settings.KEYS.IN_TRANSIT_SCREEN))) throw new Error('Chưa bật màn "Hàng đang đi đường"');
+        return require('../lib/in-transit').view(this.db, filter || {});
     }
 
     /** YCBS-03 đợt 3, Gói D: "Đổi người nhận" vận đơn chặng 2 — {tp_order, name, phone, note} (lib/receiver-update.js). */

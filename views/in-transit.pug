@@ -1,0 +1,116 @@
+extends /layout
+//- YCBS-03 đợt 3, Gói E phần 1 (tài liệu mục 9.1): hàng đã xuất kho mà chưa nhập kho trung chuyển (chặng 1) / chưa giao xong (chặng 2).
+//- Chỉ khi bật integ.xeca.in_transit_screen. Dữ liệu: models/xeca.link.js in_transit -> lib/in-transit.js. Chỉ đọc.
+block vars
+  - var title = "Hàng đang đi đường"
+block subheader
+  #kt_subheader.kt-subheader.kt-grid__item
+    .kt-subheader__main
+      h3.kt-subheader__title #{title}
+    .kt-subheader__toolbar
+      select.form-control.form-control-sm.mr-2(v-model="f.leg", style="width:120px;", @change="load")
+        option(value="") Mọi chặng
+        option(value="1") Chặng 1
+        option(value="2") Chặng 2
+      select.form-control.form-control-sm.mr-2(v-model="f.hub", style="width:200px;", @change="load")
+        option(value="") Mọi kho trung chuyển
+        option(v-for="h in hubs", :value="h.id", :key="h.id") {{h.partner || h.id}}
+      input.form-control.form-control-sm.mr-2(v-model.trim="f.product", placeholder="Mã / tên hàng", style="width:160px;", @keyup.enter="load")
+      input.form-control.form-control-sm.mr-1(type="date", v-model="f.from", style="width:150px;", @change="load", title="Ngày xuất từ")
+      input.form-control.form-control-sm.mr-2(type="date", v-model="f.to", style="width:150px;", @change="load", title="Ngày xuất đến")
+      button.btn.btn-sm.btn-brand.mr-2(@click="load", :disabled="busy") Tải lại
+      a.btn.btn-sm.btn-outline-brand(:href="csvUrl") Xuất Excel
+block main
+  include _install-banner.pug
+  .kt-portlet
+    .kt-portlet__head
+      .kt-portlet__head-label
+        ul.nav.nav-tabs.nav-tabs-line.mb-0
+          li.nav-item
+            a.nav-link(:class="{active: by === 'product'}", href="#", @click.prevent="by = 'product'") Theo mặt hàng ({{data.by_product.length}})
+          li.nav-item
+            a.nav-link(:class="{active: by === 'order'}", href="#", @click.prevent="by = 'order'") Theo vận đơn ({{data.by_order.length}})
+    .kt-portlet__body.kt-portlet__body--fit
+      .p-3.kt-font-warning(v-if="data.truncated") Quá nhiều dòng — chỉ hiện 5.000 dòng mới nhất, thu hẹp bộ lọc.
+      table.table.table-sm.table-striped.mb-0(v-if="by === 'product'")
+        thead
+          tr
+            th Mã hàng
+            th Tên hàng
+            th Lô
+            th Hạn dùng
+            th Đơn vị
+            th.text-right Số lượng
+            th.text-right Số kiện
+            th.text-right Số vận đơn
+        tbody
+          tr(v-for="(x, i) in data.by_product", :key="i")
+            td {{x.product_code}}
+            td {{x.product_name}}
+            td {{x.lot || '—'}}
+            td {{x.expired_date || '—'}}
+            td {{x.unit}}
+            td.text-right {{num(x.quantity)}}
+            td.text-right {{x.qty_box == null ? '—' : num(x.qty_box)}}
+            td.text-right(:title="x.orders.join(', ')") {{x.order_count}}
+          tr(v-if="loaded && !data.by_product.length")
+            td.kt-font-muted(colspan="8") Không có hàng đang đi đường theo bộ lọc
+      table.table.table-sm.table-striped.mb-0(v-else)
+        thead
+          tr
+            th Vận đơn
+            th Chặng
+            th Trạng thái XECA
+            th Kho đi
+            th Nơi đến
+            th Ngày xuất
+            th.text-right Số dòng
+            th.text-right Số kiện
+            th.text-right Khối lượng (kg)
+        tbody
+          tr(v-for="o in data.by_order", :key="o.tp_order")
+            td
+              a(:href="linksUrl + '#confirmed'") {{o.order_code}}
+              div.kt-font-muted(style="font-size:11px;") {{o.xeca_code}} · {{o.inventory_code}}
+            td {{o.leg}}
+            td {{o.status_text}}
+            td {{o.from}}
+            td {{o.to}}
+            td {{o.shipped_date}}
+            td.text-right {{o.lines}}
+            td.text-right {{o.qty_box == null ? '—' : num(o.qty_box)}}
+            td.text-right {{num(o.weight)}}
+          tr(v-if="loaded && !data.by_order.length")
+            td.kt-font-muted(colspan="9") Không có hàng đang đi đường theo bộ lọc
+block script
+  script.
+    var app = new Vue({
+      el: '#vueapp',
+      data: {by: 'product', busy: false, loaded: false, hubs: [], data: {by_product: [], by_order: [], truncated: false},
+        f: {leg: '', hub: '', product: '', from: '', to: ''}, linksUrl: '#{url("integ-xeca-links")}', csvBase: '#{url("integ-xeca-in-transit-csv")}'},
+      computed: {
+        csvUrl: function(){
+          var q = Object.assign({by: this.by}, this.f);
+          return this.csvBase + '?' + Object.keys(q).filter(function(k){ return q[k]; }).map(function(k){ return k + '=' + encodeURIComponent(q[k]); }).join('&');
+        }
+      },
+      created: function(){
+        var vm = this;
+        vm.call('xeca.hub', 'search', [[], {limit: 100}]).then(function(r){ vm.hubs = r; }).catch(function(){});
+        vm.load();
+      },
+      methods: {
+        call: function(model, method, args){
+          return this.$http.post('#{url("common-model-execute")}', {model: model, method: method, args: args})
+            .then(function(res){ if (!res.body.ok) throw new Error(res.body.message); return res.body.result; });
+        },
+        load: function(){
+          var vm = this;
+          vm.busy = true;
+          vm.call('xeca.link', 'in_transit', [vm.f]).then(function(r){ vm.data = r; vm.loaded = true; })
+            .catch(function(e){ toastr.error(e.message); }).then(function(){ vm.busy = false; });
+        },
+        num: function(n){ if (n == null || n === '') return ''; var v = Math.round(Number(n) * 1000) / 1000; var p = String(Math.abs(v)).split('.');
+          return (v < 0 ? '-' : '') + p[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (p[1] ? ',' + p[1] : ''); }
+      }
+    });

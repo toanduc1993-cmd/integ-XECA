@@ -4,6 +4,7 @@ const core = require('template-core'),
 const rateLimit = require('express-rate-limit');
 const p = require('./auth');
 const {KEYS} = require('./lib/settings');
+const settings = require('./lib/settings');
 const dropCheck = require('./lib/drop-check');
 const {handleEvent, EventError} = require('./lib/handlers');
 const {hubStock, StockError} = require('./lib/hub-stock');
@@ -81,6 +82,11 @@ function settingDefs(){
             description: 'true = nút "Đổi người nhận" (họ tên, số điện thoại, ghi chú) ở vận đơn chặng 2 chưa giao xong, gửi XECA; ' +
                 'false (mặc định) = không có nút. Bật sau khi XECA đợt 3 đã lên',
             datatype: 'string', _value: 'false'},
+        // YCBS-03 đợt 3, Gói E phần 1. Menu đọc thiết lập lúc Lilog khởi động.
+        {id: KEYS.IN_TRANSIT_SCREEN, name: 'XECA - Màn "Hàng đang đi đường"',
+            description: 'true = menu Vận chuyển → XECA → Hàng đang đi đường (theo mặt hàng / vận đơn, lọc, xuất Excel). Đổi xong khởi động lại Lilog. ' +
+                'false (mặc định) = không có',
+            datatype: 'string', _value: 'false'},
     ];
     return settings.map(s => Object.assign({}, base, s));
 }
@@ -110,7 +116,7 @@ root.init = function(app){
     // Menu và hàng đợi là bước cài đặt như các bước khác: lỗi thì ghi lại, Lilog vẫn khởi động (trước đây registerNav() ném lỗi làm hỏng
     // khởi động của cả Lilog). Bước đầu chạy đồng bộ ngay trong init() như cũ.
     root.install(app.db, [
-        ['menu Vận chuyển → XECA', registerNav],
+        ['menu Vận chuyển → XECA', () => registerNav(app.db)],
         ['hàng đợi gửi vận đơn và nhận sự kiện', () => worker.listen(app.db)],
     ]).catch(err => app.logger.error({err: err.message}, 'integ-xeca install failed')); // install() không ném; phòng hờ
 };
@@ -192,6 +198,23 @@ rt.get('integ-xeca-request-new', '/requests/new', render('request-new', p.CREATE
 rt.get('integ-xeca-links', '/links', render('links', p.VIEW));
 rt.get('integ-xeca-hubs', '/hubs', render('hubs', p.MANAGE));
 rt.get('integ-xeca-lot-proposals', '/lot-proposals', render('lot-proposals', p.VIEW));
+// YCBS-03 đợt 3, Gói E phần 1: "Hàng đang đi đường" (trang + tệp CSV) — chỉ khi bật integ.xeca.in_transit_screen.
+function inTransitOn(req, res, next){
+    settings.readBool(req.db, KEYS.IN_TRANSIT_SCREEN).then(on => (on ? next() : res.status(404).type('text/plain; charset=utf-8')
+        .send('Chưa bật màn "Hàng đang đi đường" (integ.xeca.in_transit_screen)')), next);
+}
+rt.get('integ-xeca-in-transit', '/in-transit', [inTransitOn, render('in-transit', p.VIEW)]);
+rt.get('integ-xeca-in-transit-csv', '/in-transit.csv', [inTransitOn, async function(req, res){
+    try {
+        req.required(p.VIEW);
+        const body = await require('./lib/in-transit').exportCsv(req.db, req.query, req.query.by === 'order' ? 'order' : 'product');
+        res.set('Content-Type', 'text/csv; charset=utf-8');
+        res.set('Content-Disposition', `attachment; filename="hang-dang-di-duong-${req.query.by === 'order' ? 'theo-van-don' : 'theo-mat-hang'}.csv"`);
+        res.send(body);
+    } catch (e){
+        res.status(422).type('text/plain; charset=utf-8').send(e.message);
+    }
+}]);
 // b7 — "In tờ khai": PDF 02 liên do XECA cấp (SPEC-ycbs01 §11.2 L5). ?reprint=1&reason=… khi in lại.
 rt.get('integ-xeca-tokhai', '/links/:id/tokhai.pdf', async function(req, res, next){
     try {
@@ -212,17 +235,22 @@ rt.build(root.router);
  * file: script CLI (setup.js db --sync…) require module mà không nạp registry. `transport` đứng trước
  * integ-xeca trong config.modules nên đã có trong registry khi init() chạy.
  */
-function registerNav(){
+async function registerNav(db){
     const modTransport = core.modules.get('transport');
     if (!modTransport) throw new Error('integ-xeca cần module "transport" đứng trước nó trong config.modules');
-    modTransport.nav.register([
-        {parent: 'root', id: 'integ-xeca', url: '#', text: 'XECA', p: p.VIEW, children: [
-            {text: 'Tạo yêu cầu XECA', id: 'integ-xeca-request-new', url: 'integ-xeca-request-new', p: p.CREATE},
-            {text: 'Vận đơn gửi XECA', id: 'integ-xeca-links', url: 'integ-xeca-links', p: p.VIEW},
-            {text: 'Đề xuất đổi lô', id: 'integ-xeca-lot-proposals', url: 'integ-xeca-lot-proposals', p: p.VIEW},
-            {text: 'Kho trung chuyển', id: 'integ-xeca-hubs', url: 'integ-xeca-hubs', p: p.MANAGE},
-        ]},
-    ]);
+    const children = [
+        {text: 'Tạo yêu cầu XECA', id: 'integ-xeca-request-new', url: 'integ-xeca-request-new', p: p.CREATE},
+        {text: 'Vận đơn gửi XECA', id: 'integ-xeca-links', url: 'integ-xeca-links', p: p.VIEW},
+        {text: 'Đề xuất đổi lô', id: 'integ-xeca-lot-proposals', url: 'integ-xeca-lot-proposals', p: p.VIEW},
+        {text: 'Kho trung chuyển', id: 'integ-xeca-hubs', url: 'integ-xeca-hubs', p: p.MANAGE},
+    ];
+    // YCBS-03 đợt 3, Gói E phần 1: chỉ khi bật integ.xeca.in_transit_screen (tắt: menu như 2.1.1). Lỗi đọc thiết lập -> coi như tắt.
+    const inTransit = db ? await settings.readBool(db, KEYS.IN_TRANSIT_SCREEN).catch(() => false) : false;
+    if (inTransit) children.splice(2, 0, {text: 'Hàng đang đi đường', id: 'integ-xeca-in-transit', url: 'integ-xeca-in-transit', p: p.VIEW});
+    modTransport.nav.register([{parent: 'root', id: 'integ-xeca', url: '#', text: 'XECA', p: p.VIEW, children}]);
+    return children.map(c => c.id);
 }
 
+// Cho kiểm thử: menu theo thiết lập (đợt 3, Gói E phần 1).
+root._registerNav = registerNav;
 module.exports = root;
