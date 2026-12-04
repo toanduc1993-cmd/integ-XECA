@@ -51,7 +51,8 @@ Module là một gói npm riêng (SPEC-integ-xeca-tach-goi trong repo `xeca-khov
   core.modules.get('transport').permissions.CREATE_ORDER
   ```
 - Tên gói `@liberico-ai/<id>` phải khớp `id: 'integ-xeca'` trong `index.js` (lõi kiểm lúc boot): tên view `integ-xeca:…`, quyền `integ_xeca_*` theo id.
-- **Bảng mới / đổi bảng:** migration đặt trong `migrations/` của gói, tên theo quy tắc Lilog (tiền tố thời điểm tạo ms, kebab-case), chỉ DDL, idempotent (`IF NOT EXISTS`), **không vá dữ liệu**. Script cập nhật của Lilog chép sang `migrations/` của Lilog. Cần code của gói thì `require('@liberico-ai/integ-xeca/lib/…')`.
+- **Ranh giới module:** gói chỉ ghi SQL thẳng vào bảng của chính nó (`xeca_*`). Dữ liệu của module khác hay lõi (`wh_*`, `tp_*`, `res_*`, `account`, `role`…) chỉ thay đổi qua model / hàm của module đó (`res.setting.write`, `wh.inventory.ship`…). Không sửa code của module khác hay core. `test/test_module_boundary.js` kiểm tự động. Ngoại lệ duy nhất (đóng băng): `scripts/setup-xeca.js` — xem `CLAUDE.md`.
+- **Bảng mới / đổi bảng:** migration đặt trong `migrations/` của gói, tên theo quy tắc Lilog (tiền tố thời điểm tạo ms, kebab-case), chỉ DDL trên `xeca_*`, idempotent (`IF NOT EXISTS`), **không vá dữ liệu**. Cần chép / sửa dữ liệu khi lên bản thì viết script trong `scripts/` (mặc định chạy thử, `--apply` mới ghi). Script cập nhật của Lilog chép migration sang `migrations/` của Lilog. Cần code của gói thì `require('@liberico-ai/integ-xeca/lib/…')`.
 - **Ngoài gói (thuộc Lilog):** `wh.inventory.close_shortage` + quyền `wh_inv_close_shortage`, sửa `o_cancel` (warehouse); `transport/providers/xeca.js`, `tp.order.wh.permissions()`, phần XECA trong `tp.dispatch`/`tp.order`. Cần đổi ở đó → gửi yêu cầu đội Lilog.
 
 **Phát hành một phiên bản:**
@@ -89,6 +90,8 @@ Sau bước 1–2 bên dưới (bật module, chạy migration), script `scripts
 
 Thêm hub mới trên màn *Kho trung chuyển* (hoặc thêm kho nguồn) thì **chạy lại script** để gán `svc-xeca` vào kho đó.
 
+> **Ngoại lệ ranh giới module — đóng băng:** script này ghi SQL thẳng vào bảng của module khác (kho, vận chuyển, tài khoản, vai trò, thiết lập). Không chuyển sang model được (model tài khoản của Lilog tự mở transaction riêng, không cho bỏ quyền admin khi cập nhật), nên giữ làm ngoại lệ duy nhất và **không sửa** (test khoá nội dung). Lý do và quy định: `CLAUDE.md`. Chỉ chạy khi dựng môi trường, có người kiểm kết quả chạy thử.
+
 Chạy từ **thư mục gốc Lilog** (config đọc từ `./config`, đổi bằng `--config`). Script mặc định **chạy thử**; phải có `--apply` mới ghi. Toàn bộ nằm trong 1 transaction. Chạy lại nhiều lần không sinh dữ liệu trùng.
 
 ```bash
@@ -119,6 +122,20 @@ node node_modules/@liberico-ai/integ-xeca/scripts/setup-xeca.js --hn HN --hn HCM
 7. **Phía XECA:** Service Provider `xeca-lilog-btcom`, `mode = http`, `url = {Lilog}/integ/xeca/xeca-khovan/events`, `token` = `webhookToken` ở bước 6.
 
 Chưa có carrier `xeca` hoặc provider thì không có luồng nào chạy. Lilog vẫn chạy như cũ.
+
+## Script chạy một lần khi lên bản
+
+| Script | Khi nào | Việc làm |
+|---|---|---|
+| `scripts/ycbs03-goi-h-loi-bao-xuat-kho.js` | Lên v2.0.0 / v2.1.0, sau migration `1796113476493_integ-xeca-ycbs03-goi-h` | Đơn chặng 1 đã xuất kho mà XECA từ chối báo xuất kho: chép `last_error` sang `xeca_link.ship_report_error` để màn "Vận đơn gửi XECA" hiện cảnh báo lệch kho. Chỉ ghi `xeca_link` |
+
+```bash
+# từ thư mục gốc Lilog, config chọn như app ($SA_CONFIG hoặc --config)
+node node_modules/@liberico-ai/integ-xeca/scripts/ycbs03-goi-h-loi-bao-xuat-kho.js           # chạy thử: liệt kê đơn sẽ chép
+node node_modules/@liberico-ai/integ-xeca/scripts/ycbs03-goi-h-loi-bao-xuat-kho.js --apply   # ghi thật
+```
+
+Chạy lại không đổi gì thêm. DB đã chạy migration Gói H bản cũ (có sẵn câu chép trong migration) chạy script cũng không sao.
 
 ## Xuất hai bản kê dữ liệu (chỉ đọc) — trước khi bật chặn điểm giao sai
 
