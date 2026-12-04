@@ -162,6 +162,20 @@ root.router.get('/:provider/stock', eventLimit, async function(req, res){
     }
 });
 
+// YCBS-03 đợt 3, Gói F (mục 10.1): nhật ký nhập xuất kho trung chuyển cho XECA, tối đa 31 ngày — cùng token, cùng phạm vi với tra tồn.
+root.router.get('/:provider/journal', eventLimit, async function(req, res){
+    try {
+        if (!(await providerAuthorized(req))){
+            return res.status(401).json({ok: false, error: {code: 'UNAUTHORIZED'}});
+        }
+        res.json(Object.assign({ok: true}, await require('./lib/hub-journal').hubJournal(req.db, req.query.warehouse, req.query.from, req.query.to)));
+    } catch (e){
+        const http = e instanceof StockError ? e.http : 500;
+        if (http >= 500) req.core.logger.error({stack: e.stack, category: 'integ-xeca.journal'}, e.message);
+        res.status(http).json({ok: false, error: {code: e.code || 'ERROR', message: e.message}});
+    }
+});
+
 // ─── Màn quản lý (đăng nhập) ────────────────────────────────────────────────────────────
 root.router.use(core.auth.authenticated);
 // Màn XECA nằm dưới menu Vận chuyển: lấy nav của module `transport` qua registry của lõi, lúc
