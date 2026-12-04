@@ -76,6 +76,11 @@ function settingDefs(){
             description: 'true = chọn phiếu xuất kho ở "Tạo yêu cầu XECA" chặng 2 thì hiện bảng mặt hàng, lô và hạn dùng dự kiến, số kiện, ' +
                 'khối lượng, đánh dấu đỏ dòng thiếu; false (mặc định) = như cũ',
             datatype: 'string', _value: 'false'},
+        // YCBS-03 đợt 3, Gói D. Sự kiện mới gửi XECA: chỉ bật khi XECA Kho vận đợt 3 đã lên.
+        {id: KEYS.RECEIVER_UPDATE, name: 'XECA - Đổi người nhận vận đơn chặng 2',
+            description: 'true = nút "Đổi người nhận" (họ tên, số điện thoại, ghi chú) ở vận đơn chặng 2 chưa giao xong, gửi XECA; ' +
+                'false (mặc định) = không có nút. Bật sau khi XECA đợt 3 đã lên',
+            datatype: 'string', _value: 'false'},
     ];
     return settings.map(s => Object.assign({}, base, s));
 }

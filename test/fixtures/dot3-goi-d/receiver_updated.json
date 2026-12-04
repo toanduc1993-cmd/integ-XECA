@@ -1,0 +1,16 @@
+{
+  "event_type": "transport_request.receiver_updated",
+  "event_id": "00000000-0000-4000-8000-0000000000e1",
+  "timestamp": "2026-12-04T04:00:00.000Z",
+  "source": "lilog-btcom",
+  "version": "v1",
+  "payload": {
+    "source_id": "77",
+    "receiver": {
+      "name": "Trần Thị Hoa",
+      "phone": "0987 654 321",
+      "note": "Gọi trước 15 phút"
+    },
+    "by": "vanhanh.btcom"
+  }
+}

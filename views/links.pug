@@ -86,6 +86,9 @@ block main
                 button.btn.btn-sm.btn-outline-danger.mr-1(v-if="canCreate && r.can_cancel_unsent", @click="cancelRejected(r)", :disabled="busy",
                   title="Vận đơn chưa tới XECA: huỷ vận đơn, nhả lô đang giữ; phiếu do màn Tạo yêu cầu XECA tạo thì huỷ cả phiếu") Huỷ
                 div.kt-font-muted(v-if="r.missing_weight", style="font-size:11px; white-space:normal;") Bổ sung khối lượng trên danh mục sản phẩm rồi bấm "Gửi lại", hoặc "Huỷ"
+              //- YCBS-03 đợt 3, Gói D: "Đổi người nhận" vận đơn chặng 2 chưa giao xong (bật integ.xeca.receiver_update; máy chủ cũng kiểm).
+              button.btn.btn-sm.btn-outline-brand.mr-1(v-if="canManage && r.can_update_receiver", @click="updateReceiver(r)", :disabled="busy",
+                title="Đổi họ tên, số điện thoại, ghi chú người nhận tại bưu điện — gửi XECA") Đổi người nhận
               //- Lỗi kiểm thử lab 03/12/2026 số 6: chỉ khi đã xuất kho, kho trung chuyển nhập xong, còn dòng chưa nhận (máy chủ cũng chặn).
               button.btn.btn-sm.btn-outline-warning.mr-1(v-if="canShip && r.can_close_shortage && r.tab === 'confirmed'", @click="closeShortage(r)",
                 title="Phần đã xuất mà Kho trung chuyển không nhận được: chốt là hao hụt") Chốt chênh lệch
@@ -204,6 +207,9 @@ block main
                     div.kt-font-muted {{details[r.tp_order].destination.address || '(chưa có địa chỉ)'}}
                     div.mt-1 Người nhận: {{details[r.tp_order].destination.receiver_name || '(trống)'}}
                     div Số điện thoại: {{details[r.tp_order].destination.receiver_phone || '(trống)'}}
+                    //- YCBS-03 đợt 3, Gói D: người nhận đã đổi khi vận đơn khoá — hiện cả người nhận trên vận đơn Lilog.
+                    div.kt-font-muted(v-if="details[r.tp_order].destination.lilog_receiver_name !== undefined", style="font-size:12px;")
+                      | Đã đổi {{fmt(details[r.tp_order].destination.receiver_changed_at)}}{{details[r.tp_order].destination.receiver_note ? ' · ghi chú: ' + details[r.tp_order].destination.receiver_note : ''}}. Trên vận đơn Lilog: {{details[r.tp_order].destination.lilog_receiver_name || '(trống)'}} · {{details[r.tp_order].destination.lilog_receiver_phone || '(trống)'}}
           tr(v-if="diff && diff.tp_order === r.tp_order")
             td(colspan="9")
               div.mb-2 Nhập lại kho tổng phần chênh (giữ lô, hạn dùng gốc; ghi nhận ngay). XECA sẽ huỷ tờ khai cũ — in tờ khai mới, thu hồi 02 liên cũ.
@@ -346,6 +352,22 @@ block script
           var vm = this;
           vm.call('xeca.link', 'continue_request', [r.tp_order]).then(function(){ toastr.success('Đã chuyển Sẵn sàng, đang gửi XECA'); setTimeout(vm.load, 2000); })
             .catch(function(e){ toastr.error(e.message); vm.load(); });
+        },
+        updateReceiver: function(r){
+          var vm = this;
+          var d = vm.details[r.tp_order] && vm.details[r.tp_order].destination || {};
+          xecaDialog({title: 'Đổi người nhận vận đơn ' + (r.tp_order_code || r.tp_order), okText: 'Lưu và gửi XECA',
+            message: 'Chỉ đổi họ tên, số điện thoại, ghi chú người nhận tại bưu điện. Trạng thái đơn giữ nguyên.',
+            fields: [{key: 'name', label: 'Họ tên', value: d.receiver_name || '', required: true, maxLength: 200},
+              {key: 'phone', label: 'Số điện thoại', value: d.receiver_phone || '', required: true, maxLength: 30},
+              {key: 'note', label: 'Ghi chú', value: d.receiver_note || '', maxLength: 250}]}).then(function(v){
+            if (v === null) return;
+            vm.busy = true;
+            vm.call('xeca.link', 'update_receiver', [{tp_order: r.tp_order, name: v.name, phone: v.phone, note: v.note}]).then(function(x){
+              toastr.success('Đã đổi người nhận' + (x.stored === 'xeca_link' ? ' (vận đơn Lilog đã khoá — lưu ở gói)' : '') + ', đang gửi XECA');
+              vm.details = Object.assign({}, vm.details, {[r.tp_order]: undefined}); vm.load();
+            }).catch(function(e){ toastr.error(e.message); }).then(function(){ vm.busy = false; });
+          });
         },
         closeShortage: function(r){
           var vm = this;

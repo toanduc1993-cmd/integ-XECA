@@ -1,7 +1,7 @@
 //- Hộp thoại trong trang thay cho prompt() / confirm() của trình duyệt (lỗi kiểm thử lab 03/12/2026 số 8): hộp của trình duyệt bị chặn
 //- khi người dùng tích "không hiện nữa", không ghi được lý do dài, không bắt buộc nhập được. Dùng: include _dialog.pug trong block script,
 //- trước script của trang. Không thêm thư viện; chữ đưa vào bằng textContent (không chèn HTML).
-//-   xecaDialog({title, message, input, required, placeholder, okText, cancelText, danger, maxLength}) -> Promise
+//-   xecaDialog({title, message, input, required, placeholder, okText, cancelText, danger, maxLength, fields}) -> Promise
 //-     input = false: bấm đồng ý -> true; huỷ / Esc / bấm ra ngoài -> null.
 //-     input = true : đồng ý -> chữ đã bỏ khoảng trắng hai đầu (required: phải nhập mới đồng ý được); huỷ -> null.
 //- Kiểm thử: test/test_dialog.js.
@@ -31,7 +31,19 @@ script.
       var err = el('div', 'kt-font-danger mt-1', '');
       err.style.cssText = 'font-size:12px;';
       err.hidden = true;
-      if (o.input){
+      // Nhiều ô (đợt 3, Gói D "Đổi người nhận"): fields [{key, label, value, required, maxLength}] -> trả {key: chữ đã bỏ khoảng trắng}.
+      var fields = (o.fields || []).map(function(f){
+        var lab = el('label', 'mt-2 mb-0', f.label || f.key);
+        var inp = el('input', 'form-control');
+        inp.type = 'text';
+        inp.value = f.value || '';
+        if (f.maxLength) inp.maxLength = f.maxLength;
+        body.appendChild(lab);
+        body.appendChild(inp);
+        return {f: f, inp: inp};
+      });
+      if (fields.length){ input = fields[0].inp; body.appendChild(err); }
+      if (o.input && !fields.length){
         input = el('textarea', 'form-control mt-2');
         input.rows = 2;
         input.placeholder = o.placeholder || (o.required ? 'Bắt buộc nhập' : 'Không bắt buộc');
@@ -59,6 +71,20 @@ script.
         resolve(v);
       };
       var submit = function(){
+        if (fields.length){
+          var out = {};
+          for (var i = 0; i < fields.length; i++){
+            var v = String(fields[i].inp.value || '').trim();
+            if (fields[i].f.required && !v){
+              err.textContent = 'Phải nhập ' + String(fields[i].f.label || fields[i].f.key).toLowerCase();
+              err.hidden = false;
+              fields[i].inp.focus();
+              return;
+            }
+            out[fields[i].f.key] = v;
+          }
+          return close(out);
+        }
         if (!input) return close(true);
         var v = String(input.value || '').trim();
         if (o.required && !v){
@@ -71,7 +97,7 @@ script.
       };
       var onKey = function(e){
         if (e.key === 'Escape') close(null);
-        else if (e.key === 'Enter' && !e.shiftKey && (!input || e.target === input)){ if (e.preventDefault) e.preventDefault(); submit(); }
+        else if (e.key === 'Enter' && !e.shiftKey && (!input || e.target === input || fields.some(function(x){ return x.inp === e.target; }))){ if (e.preventDefault) e.preventDefault(); submit(); }
       };
       cancel.addEventListener('click', function(){ close(null); });
       ok.addEventListener('click', submit);

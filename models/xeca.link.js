@@ -9,6 +9,7 @@ const settings = require('../lib/settings');
 const orderDetail = require('../lib/order-detail');
 const shortage = require('../lib/shortage');
 const {closeReturned} = require('../lib/close-returned');
+const receiverUpdate = require('../lib/receiver-update');
 const {LINE_STATUS} = require('../lib/payload');
 
 /** Phiếu chuyển kho còn dòng đã xuất chưa nhận (k = xeca_link) — điều kiện "Chốt chênh lệch". */
@@ -80,6 +81,8 @@ class XecaLink extends Model {
             approve_shortage: auth.SHIP.id, decline_shortage: auth.SHIP.id,
             // Lỗi kiểm thử lab 03/12/2026 số 6: "Chốt chênh lệch" qua gói để kiểm điều kiện; hàm của Lilog tự kiểm quyền wh_inv_close_shortage.
             close_shortage: auth.SHIP.id,
+            // YCBS-03 đợt 3, Gói D: "Đổi người nhận" (quyền xử lý lỗi tích hợp, như tài liệu mục 6.4).
+            update_receiver: auth.MANAGE.id,
             // YCBS-03 Gói H (quyết định 7): quyền tạo yêu cầu XECA + kiểm chủ hàng; hàm của Lilog tự kiểm quyền đổi trạng thái.
             list_tab: auth.VIEW.id, tab_counts: auth.VIEW.id, order_detail: auth.VIEW.id,
             cancel_rejected: auth.CREATE.id, reopen_rejected: auth.CREATE.id, resend_rejected: auth.CREATE.id,
@@ -193,6 +196,7 @@ class XecaLink extends Model {
              ORDER BY k.updated_at DESC NULLS LAST LIMIT 200`, params)).rows;
         const requireDriver = await settings.readBool(this, settings.KEYS.REQUIRE_DRIVER);
         const handoverInput = await settings.readBool(this, settings.KEYS.HANDOVER_PACKS_INPUT);
+        const receiverOn = await settings.readBool(this, settings.KEYS.RECEIVER_UPDATE);
         return rows.map(r => Object.assign(r, {tab, handover_packs_input: handoverInput, status_text: linkStatus.statusText(r.xeca_status, r.partner),
             // Huỷ dừng giữa chừng (§10 c): vận đơn đã huỷ mà còn giữ lô — hiện cảnh báo + nút "Huỷ" làm tiếp.
             cancel_unfinished: r.tp_order_status === rejected.TP.CANCELLED && r.has_held,
@@ -206,6 +210,8 @@ class XecaLink extends Model {
             ship_out_block: r.leg === 1 ? linkStatus.shipOutBlock(r) : null,
             // Lỗi kiểm thử lab 03/12/2026 số 6: "Chốt chênh lệch" chỉ khi đã xuất kho, kho trung chuyển nhập xong, còn dòng chưa nhận.
             can_close_shortage: !linkStatus.closeShortageBlock(r, r.has_unreceived),
+            // YCBS-03 đợt 3, Gói D: nút "Đổi người nhận" (khi bật integ.xeca.receiver_update).
+            can_update_receiver: receiverOn && !receiverUpdate.block(r, r.tp_order_status),
             ship_report_pending: linkStatus.shipReportPending(r),
             can_resend: !linkStatus.resendBlock(r, r.tp_order_status),
             // Gói J: báo thiếu của tài xế XECA ở bước 7.
@@ -251,6 +257,19 @@ class XecaLink extends Model {
         const block = linkStatus.closeShortageBlock(link, link && link.has_unreceived);
         if (block) throw new Error(block);
         return this.db.getModel('wh.inventory', this.context).close_shortage(link.inventory, [], a.reason);
+    }
+
+    /** YCBS-03 đợt 3, Gói D: "Đổi người nhận" vận đơn chặng 2 — {tp_order, name, phone, note} (lib/receiver-update.js). */
+    async update_receiver(args){
+        const a = args || {};
+        const id = await this._check_ship(a.tp_order);
+        try {
+            return await receiverUpdate.updateReceiver(this.db, this.context, Object.assign({}, a, {tp_order: id}),
+                job => require('../worker').enqueue(this.db, job));
+        } catch (e){
+            if (e instanceof receiverUpdate.ReceiverError) throw new Error(e.message);
+            throw e;
+        }
     }
 
     /** "Huỷ" vận đơn bị đối tác từ chối (hoặc làm tiếp lần huỷ dở): {tp_order, reason?}. */
