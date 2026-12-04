@@ -92,3 +92,43 @@ describe('Gói E phần 1 — tắt mặc định (menu, trang, hàm) như 2.1.1
         for (const t of ['Theo mặt hàng', 'Theo vận đơn', 'Xuất Excel', 'Mọi chặng', 'Mọi kho trung chuyển', 'Ngày xuất', 'Số vận đơn']) assert.ok(html.includes(t), t);
     });
 });
+
+// YCBS-03 đợt 3, Gói E phần 2 (mục 9.2.2–9.2.3): cột vị trí hàng lấy từ XECA. Câu trả lời của cổng: tệp mẫu do XECA sinh
+// (modules/xeca-khovan/test/test_locations.js -> test/fixtures/dot3-goi-e/locations.json).
+describe('Gói E phần 2 — vị trí hàng từ XECA', () => {
+    const LOC = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'dot3-goi-e', 'locations.json'), 'utf8'));
+    const orders = () => [{tp_order: 104, order_code: 'VD105'}, {tp_order: 87, order_code: 'VD88'}, {tp_order: 5, order_code: 'VD5'}];
+
+    it('gắn bên giữ hàng, người giữ, bước, mốc, cảnh báo vào từng vận đơn; vận đơn XECA không có thì trống; không chép số điện thoại', async () => {
+        const o = orders();
+        const r = await T.attachLocations(o, {locations: async ids => { assert.deepEqual(ids, [104, 87, 5]); return LOC; }});
+        assert.deepEqual(r, {});
+        assert.deepEqual([o[0].location.holder_text, o[0].location.holder_name, o[0].location.step], ['Tài xế XECA', 'Nguyễn Văn Hải (XECA)', 7]);
+        assert.equal(o[1].location.holder_text, 'Tài xế đối tác');
+        assert.equal(o[2].location, null);
+        assert.doesNotMatch(JSON.stringify(o), /phone|mobile/);
+    });
+
+    it('9.2.3: XECA tắt / lỗi mạng / XECA cũ -> phần 1 vẫn hiện, báo "Chưa lấy được vị trí từ XECA, bấm tải lại"', async () => {
+        const o = orders();
+        assert.deepEqual(await T.attachLocations(o, {locations: async () => { throw new Error('connect ECONNREFUSED'); }}),
+            {location_error: 'Chưa lấy được vị trí từ XECA, bấm tải lại'});
+        assert.deepEqual(await T.attachLocations(o, null), {location_error: 'Chưa lấy được vị trí từ XECA, bấm tải lại'});
+        assert.equal(o[0].order_code, 'VD105', 'dữ liệu phần 1 giữ nguyên');
+    });
+
+    it('nhiều hơn 200 vận đơn: gọi theo lô 200', async () => {
+        const many = Array.from({length: 450}, (_, i) => ({tp_order: i + 1}));
+        const sizes = [];
+        await T.attachLocations(many, {locations: async ids => { sizes.push(ids.length); return {items: []}; }});
+        assert.deepEqual(sizes, [200, 200, 50]);
+    });
+
+    it('thiết lập tắt (mặc định): không gọi XECA, không có cột', async () => {
+        const db = {pool: {query: async () => ({rowCount: 0, rows: []})}};
+        const v = await T.view(db, {}, {provider: {locations: async () => { throw new Error('không được gọi'); }}});
+        assert.equal('location_enabled' in v, false);
+        const pug = fs.readFileSync(path.join(__dirname, '..', 'views', 'in-transit.pug'), 'utf8');
+        assert.match(pug, /th\(v-if="data\.location_enabled"\) Vị trí \(XECA\)/);
+    });
+});

@@ -1,0 +1,49 @@
+{
+  "items": [
+    {
+      "source_id": "104",
+      "code": "KV1-261204-00336",
+      "leg": 1,
+      "step": 7,
+      "status": "picked_up",
+      "status_text": "Đang chuyển ra bến",
+      "holder": "xeca_driver",
+      "holder_text": "Tài xế XECA",
+      "holder_name": "Nguyễn Văn Hải (XECA)",
+      "last_at": "2026-12-04T03:00:00.000Z",
+      "warnings": []
+    },
+    {
+      "source_id": "87",
+      "code": "KV2-261201-00321",
+      "leg": 2,
+      "step": null,
+      "status": "shipped",
+      "status_text": "Đã xuất kho – đang giao",
+      "holder": "partner_driver",
+      "holder_text": "Tài xế đối tác",
+      "holder_name": "Phạm Văn Đức",
+      "last_at": "2026-12-01T13:00:00.000Z",
+      "warnings": []
+    },
+    {
+      "source_id": "200",
+      "code": "KV1-261201-00335",
+      "leg": 1,
+      "step": null,
+      "status": "waiting_confirm",
+      "status_text": "Chờ Sao Nghệ xác nhận",
+      "holder": "warehouse",
+      "holder_text": "Kho tổng",
+      "holder_name": "Kho tổng BTCOM",
+      "last_at": "2026-12-01T01:00:00.000Z",
+      "warnings": [
+        "Chờ đối tác xác nhận quá 2 giờ làm việc",
+        "CẢNH BÁO: đối tác chưa xác nhận sau 4 giờ làm việc — XECA liên hệ"
+      ]
+    }
+  ],
+  "missing": [
+    "999"
+  ]
+}

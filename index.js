@@ -87,6 +87,11 @@ function settingDefs(){
             description: 'true = menu Vận chuyển → XECA → Hàng đang đi đường (theo mặt hàng / vận đơn, lọc, xuất Excel). Đổi xong khởi động lại Lilog. ' +
                 'false (mặc định) = không có',
             datatype: 'string', _value: 'false'},
+        // YCBS-03 đợt 3, Gói E phần 2. Gọi cổng mới của XECA: chỉ bật khi XECA Kho vận đợt 3 đã lên.
+        {id: KEYS.IN_TRANSIT_LOCATION, name: 'XECA - Vị trí hàng từ XECA trên màn "Hàng đang đi đường"',
+            description: 'true = màn Hàng đang đi đường thêm cột bước, bên đang giữ hàng, người giữ, mốc gần nhất, cảnh báo chậm lấy từ XECA. ' +
+                'Bật sau khi XECA đợt 3 đã lên',
+            datatype: 'string', _value: 'false'},
     ];
     return settings.map(s => Object.assign({}, base, s));
 }

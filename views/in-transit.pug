@@ -67,7 +67,11 @@ block main
             th.text-right Số dòng
             th.text-right Số kiện
             th.text-right Khối lượng (kg)
+            //- YCBS-03 đợt 3, Gói E phần 2: vị trí hàng từ XECA (bật integ.xeca.in_transit_location).
+            th(v-if="data.location_enabled") Vị trí (XECA)
         tbody
+          tr(v-if="data.location_error")
+            td.kt-font-warning(colspan="10") {{data.location_error}}
           tr(v-for="o in data.by_order", :key="o.tp_order")
             td
               a(:href="linksUrl + '#confirmed'") {{o.order_code}}
@@ -80,6 +84,12 @@ block main
             td.text-right {{o.lines}}
             td.text-right {{o.qty_box == null ? '—' : num(o.qty_box)}}
             td.text-right {{num(o.weight)}}
+            td(v-if="data.location_enabled", style="font-size:12px;")
+              template(v-if="o.location")
+                div {{o.location.holder_text}}{{o.location.holder_name ? ': ' + o.location.holder_name : ''}}
+                div.kt-font-muted Bước {{o.location.step || '—'}} · {{o.location.status_text}} · {{fmtTime(o.location.last_at)}}
+                div.kt-font-danger(v-for="w in o.location.warnings") {{w}}
+              span.kt-font-muted(v-else) —
           tr(v-if="loaded && !data.by_order.length")
             td.kt-font-muted(colspan="9") Không có hàng đang đi đường theo bộ lọc
 block script
@@ -110,6 +120,7 @@ block script
           vm.call('xeca.link', 'in_transit', [vm.f]).then(function(r){ vm.data = r; vm.loaded = true; })
             .catch(function(e){ toastr.error(e.message); }).then(function(){ vm.busy = false; });
         },
+        fmtTime: function(ts){ return ts ? new Date(ts).toLocaleString('vi-VN') : ''; },
         num: function(n){ if (n == null || n === '') return ''; var v = Math.round(Number(n) * 1000) / 1000; var p = String(Math.abs(v)).split('.');
           return (v < 0 ? '-' : '') + p[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (p[1] ? ',' + p[1] : ''); }
       }

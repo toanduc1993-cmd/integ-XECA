@@ -103,6 +103,15 @@ class XecaKhovanProvider extends BaseProvider {
     }
 
     /**
+     * YCBS-03 đợt 3, Gói E phần 2 (mục 9.2.2): vị trí hàng của tối đa 200 vận đơn (XECA Kho vận đợt 3 trở lên). Chỉ đọc, không có số điện thoại.
+     * @param {Array<number|string>} sourceIds mã vận đơn Lilog
+     * @returns {{items: Array<{source_id, code, step, status, status_text, holder, holder_text, holder_name, last_at, warnings}>, missing}}
+     */
+    async locations(sourceIds){
+        return this._call('locations', {source_system: 'lilog-btcom', source_ids: sourceIds.map(String)}, {timeoutMs: 5000});
+    }
+
+    /**
      * L5 — cấp số + tệp PDF 02 liên tờ khai gửi hàng (b7, SPEC-ycbs01 §11.2). Đồng bộ, tối đa 30 giây.
      * @param {{source_id, printed_by, reprint?, reason?}} args
      * @returns {{no, status, issued_at, print_no, file: {name, content_type, sha256, base64}}}
