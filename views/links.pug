@@ -86,7 +86,9 @@ block main
                 button.btn.btn-sm.btn-outline-danger.mr-1(v-if="canCreate && r.can_cancel_unsent", @click="cancelRejected(r)", :disabled="busy",
                   title="Vận đơn chưa tới XECA: huỷ vận đơn, nhả lô đang giữ; phiếu do màn Tạo yêu cầu XECA tạo thì huỷ cả phiếu") Huỷ
                 div.kt-font-muted(v-if="r.missing_weight", style="font-size:11px; white-space:normal;") Bổ sung khối lượng trên danh mục sản phẩm rồi bấm "Gửi lại", hoặc "Huỷ"
-              button.btn.btn-sm.btn-outline-warning.mr-1(v-if="canShip && r.leg === 1 && r.tab === 'confirmed'", @click="closeShortage(r)") Chốt chênh lệch
+              //- Lỗi kiểm thử lab 03/12/2026 số 6: chỉ khi đã xuất kho, kho trung chuyển nhập xong, còn dòng chưa nhận (máy chủ cũng chặn).
+              button.btn.btn-sm.btn-outline-warning.mr-1(v-if="canShip && r.can_close_shortage && r.tab === 'confirmed'", @click="closeShortage(r)",
+                title="Phần đã xuất mà Kho trung chuyển không nhận được: chốt là hao hụt") Chốt chênh lệch
               //- Xuất kho / in tờ khai chỉ khi đối tác đã xác nhận (Gói H §3.4 — máy chủ cũng chặn) và người xem có quyền
               //- "XECA - Xuất kho, in tờ khai"; không có quyền thì hiện ghi chú thay cho nút.
               template(v-if="canShip && r.leg === 1 && r.xeca_request_id && r.tab === 'confirmed'")
@@ -335,7 +337,7 @@ block script
           var vm = this;
           var reason = prompt('Chốt phần đã xuất nhưng Kho trung chuyển không nhận được là HAO HỤT. Lý do:');
           if (!reason) return;
-          vm.call('wh.inventory', 'close_shortage', [r.inventory, [], reason]).then(function(x){ toastr.success('Đã chốt ' + x.closed + ' dòng'); vm.load(); })
+          vm.call('xeca.link', 'close_shortage', [{tp_order: r.tp_order, reason: reason}]).then(function(x){ toastr.success('Đã chốt ' + x.closed + ' dòng'); vm.load(); })
             .catch(function(e){ toastr.error(e.message); });
         },
         // Lần báo không có dòng (XECA từ chối) coi như chưa xuất: hiện lại nút "Xuất kho XECA" để lập lại báo.
