@@ -227,6 +227,7 @@ block main
           tr
             td.kt-font-muted(colspan="9") Không có vận đơn nào trong thẻ này
 block script
+  include _dialog.pug
   script.
     var app = new Vue({
       el: '#vueapp',
@@ -264,34 +265,41 @@ block script
         },
         cancelRejected: function(r){
           var vm = this;
-          var reason = prompt('Huỷ vận đơn ' + (r.tp_order_code || r.tp_order) + (r.can_cancel_unsent ? ' (gửi XECA bị lỗi, chưa tới XECA)' : ' (đối tác đã từ chối)') + '. Lô đang giữ được nhả; phiếu do màn Tạo yêu cầu XECA tạo thì huỷ cả phiếu, phiếu xuất kho có sẵn thì giữ. Lý do huỷ (không bắt buộc):', '');
-          if (reason === null) return;
-          vm.busy = true;
-          vm.call('xeca.link', 'cancel_rejected', [{tp_order: r.tp_order, reason: reason}]).then(function(x){
-            toastr.success(x.steps.length ? 'Đã huỷ vận đơn' + (x.inventory_kept ? ', nhả lô, giữ phiếu xuất kho' : ', nhả lô, huỷ phiếu') : 'Không còn bước nào cần làm');
-            setTimeout(vm.load, 1500);
-          }).catch(function(e){ toastr.error(e.message); vm.load(); }).then(function(){ vm.busy = false; });
+          xecaDialog({title: 'Huỷ vận đơn ' + (r.tp_order_code || r.tp_order), danger: true, okText: 'Huỷ vận đơn', cancelText: 'Không huỷ',
+            message: (r.can_cancel_unsent ? 'Gửi XECA bị lỗi, vận đơn chưa tới XECA.' : 'Đối tác đã từ chối.') + ' Lô đang giữ được nhả; phiếu do màn Tạo yêu cầu XECA tạo thì huỷ cả phiếu, phiếu xuất kho có sẵn thì giữ.\nLý do huỷ:',
+            input: true, required: false, maxLength: 250}).then(function(reason){
+            if (reason === null) return;
+            vm.busy = true;
+            vm.call('xeca.link', 'cancel_rejected', [{tp_order: r.tp_order, reason: reason}]).then(function(x){
+              toastr.success(x.steps.length ? 'Đã huỷ vận đơn' + (x.inventory_kept ? ', nhả lô, giữ phiếu xuất kho' : ', nhả lô, huỷ phiếu') : 'Không còn bước nào cần làm');
+              setTimeout(vm.load, 1500);
+            }).catch(function(e){ toastr.error(e.message); vm.load(); }).then(function(){ vm.busy = false; });
+          });
         },
         reopenRejected: function(r){
           var vm = this;
-          if (!confirm('Đưa vận đơn ' + (r.tp_order_code || r.tp_order) + ' về Nháp (giữ lô) để sửa? Sửa xong bấm "Thử lại" để gửi lại XECA.')) return;
-          vm.busy = true;
-          vm.call('xeca.link', 'reopen_rejected', [r.tp_order]).then(function(){
-            toastr.success('Vận đơn đã về Nháp — sửa trên form vận đơn, rồi quay lại bấm "Thử lại"');
-            window.open('#{url("tp-orders-form")}?id=' + r.tp_order, '_blank');
-            vm.load();
-          }).catch(function(e){ toastr.error(e.message); }).then(function(){ vm.busy = false; });
+          xecaDialog({title: 'Sửa và gửi lại vận đơn ' + (r.tp_order_code || r.tp_order), okText: 'Về Nháp để sửa',
+            message: 'Đưa vận đơn về Nháp (giữ lô) để sửa? Sửa xong bấm "Thử lại" để gửi lại XECA.'}).then(function(ok){
+            if (!ok) return;
+            vm.busy = true;
+            vm.call('xeca.link', 'reopen_rejected', [r.tp_order]).then(function(){
+              toastr.success('Vận đơn đã về Nháp — sửa trên form vận đơn, rồi quay lại bấm "Thử lại"');
+              window.open('#{url("tp-orders-form")}?id=' + r.tp_order, '_blank');
+              vm.load();
+            }).catch(function(e){ toastr.error(e.message); }).then(function(){ vm.busy = false; });
+          });
         },
         resendRejected: function(r){
           var vm = this;
-          var reason = prompt('Gửi lại vận đơn ' + (r.tp_order_code || r.tp_order) + ' cho đối tác KHÔNG sửa. Lý do (bắt buộc):', '');
-          if (reason === null) return;
-          if (!reason.trim()){ toastr.warning('Phải nhập lý do'); return; }
-          vm.busy = true;
-          vm.call('xeca.link', 'resend_rejected', [{tp_order: r.tp_order, reason: reason}]).then(function(){
-            toastr.success('Đã gửi lại — đơn về "Chờ đối tác xác nhận"');
-            setTimeout(vm.load, 2000);
-          }).catch(function(e){ toastr.error(e.message); }).then(function(){ vm.busy = false; });
+          xecaDialog({title: 'Gửi lại vận đơn ' + (r.tp_order_code || r.tp_order) + ' không sửa', okText: 'Gửi lại',
+            message: 'Gửi lại nguyên vận đơn cho đối tác. Đối tác thấy lý do này.\nLý do:', input: true, required: true, maxLength: 250}).then(function(reason){
+            if (reason === null) return;
+            vm.busy = true;
+            vm.call('xeca.link', 'resend_rejected', [{tp_order: r.tp_order, reason: reason}]).then(function(){
+              toastr.success('Đã gửi lại — đơn về "Chờ đối tác xác nhận"');
+              setTimeout(vm.load, 2000);
+            }).catch(function(e){ toastr.error(e.message); }).then(function(){ vm.busy = false; });
+          });
         },
         resend: function(r){
           var vm = this;
@@ -302,23 +310,27 @@ block script
         approveShortage: function(r){
           var vm = this;
           var msg = r.shortage.lines.map(function(l){ return l.product_code + ' lô ' + (l.lot || '—') + ': nhập lại ' + vm.num(l.return_qty); }).join('\n');
-          if (!confirm('Duyệt nhập lại kho tổng theo số tài xế báo?\n' + msg + (r.shortage.all_zero ? '\n(Mọi dòng bằng 0: BTCOM huỷ vận đơn sau đó.)' : '\nSau đó in tờ khai mới.'))) return;
-          vm.busy = true;
-          vm.call('xeca.link', 'approve_shortage', [r.tp_order]).then(function(x){
-            toastr.success(x.all_zero ? 'Đã nhập lại toàn bộ — BTCOM huỷ vận đơn' : 'Đã nhập lại, đang báo XECA số xuất kho mới (lần ' + x.report_no + '). In tờ khai mới sau ít giây.');
-            vm.load();
-          }).catch(function(e){ toastr.error(e.message); }).then(function(){ vm.busy = false; });
+          xecaDialog({title: 'Duyệt nhập lại kho tổng theo số tài xế báo', okText: 'Duyệt nhập lại',
+            message: msg + (r.shortage.all_zero ? '\n(Mọi dòng bằng 0: BTCOM huỷ vận đơn sau đó.)' : '\nSau đó in tờ khai mới.')}).then(function(ok){
+            if (!ok) return;
+            vm.busy = true;
+            vm.call('xeca.link', 'approve_shortage', [r.tp_order]).then(function(x){
+              toastr.success(x.all_zero ? 'Đã nhập lại toàn bộ — BTCOM huỷ vận đơn' : 'Đã nhập lại, đang báo XECA số xuất kho mới (lần ' + x.report_no + '). In tờ khai mới sau ít giây.');
+              vm.load();
+            }).catch(function(e){ toastr.error(e.message); }).then(function(){ vm.busy = false; });
+          });
         },
         declineShortage: function(r){
           var vm = this;
-          var reason = prompt('Không đồng ý số tài xế báo thiếu — XECA mở khoá để hai bên đếm lại. Lý do (bắt buộc):', '');
-          if (reason === null) return;
-          if (!reason.trim()){ toastr.warning('Phải nhập lý do'); return; }
-          vm.busy = true;
-          vm.call('xeca.link', 'decline_shortage', [{tp_order: r.tp_order, reason: reason}]).then(function(){
-            toastr.success('Đã báo XECA: không đồng ý số báo thiếu');
-            vm.load();
-          }).catch(function(e){ toastr.error(e.message); }).then(function(){ vm.busy = false; });
+          xecaDialog({title: 'Không đồng ý số tài xế báo thiếu', okText: 'Gửi XECA', danger: true,
+            message: 'XECA mở khoá để hai bên đếm lại.\nLý do:', input: true, required: true, maxLength: 250}).then(function(reason){
+            if (reason === null) return;
+            vm.busy = true;
+            vm.call('xeca.link', 'decline_shortage', [{tp_order: r.tp_order, reason: reason}]).then(function(){
+              toastr.success('Đã báo XECA: không đồng ý số báo thiếu');
+              vm.load();
+            }).catch(function(e){ toastr.error(e.message); }).then(function(){ vm.busy = false; });
+          });
         },
         resendShipReport: function(r){
           var vm = this;
@@ -335,10 +347,12 @@ block script
         },
         closeShortage: function(r){
           var vm = this;
-          var reason = prompt('Chốt phần đã xuất nhưng Kho trung chuyển không nhận được là HAO HỤT. Lý do:');
-          if (!reason) return;
-          vm.call('xeca.link', 'close_shortage', [{tp_order: r.tp_order, reason: reason}]).then(function(x){ toastr.success('Đã chốt ' + x.closed + ' dòng'); vm.load(); })
-            .catch(function(e){ toastr.error(e.message); });
+          xecaDialog({title: 'Chốt chênh lệch ' + (r.inventory_code || r.inventory), okText: 'Chốt hao hụt', danger: true,
+            message: 'Chốt phần đã xuất nhưng Kho trung chuyển không nhận được là HAO HỤT.\nLý do:', input: true, required: true, maxLength: 250}).then(function(reason){
+            if (reason === null) return;
+            vm.call('xeca.link', 'close_shortage', [{tp_order: r.tp_order, reason: reason}]).then(function(x){ toastr.success('Đã chốt ' + x.closed + ' dòng'); vm.load(); })
+              .catch(function(e){ toastr.error(e.message); });
+          });
         },
         // Lần báo không có dòng (XECA từ chối) coi như chưa xuất: hiện lại nút "Xuất kho XECA" để lập lại báo.
         reported: function(r){
@@ -346,15 +360,18 @@ block script
         },
         shipOut: function(r){
           var vm = this;
-          if (!confirm('Xuất phiếu ' + (r.inventory_code || r.inventory) + ' theo FEFO trên kho tổng và báo XECA?')) return;
-          vm.busy = true;
-          var hp = vm.handover[r.tp_order];
-          var args = [r.tp_order];
-          if (r.handover_packs_input && hp !== undefined && hp !== null && String(hp).trim() !== '') args.push({handover_packs: Number(hp)});
-          vm.call('xeca.link', 'ship_out', args).then(function(x){
-            toastr.success('Đã xuất kho, đang báo XECA (' + x.lines.length + ' dòng lô). Bấm "In tờ khai" sau ít giây.');
-            vm.load();
-          }).catch(function(e){ toastr.error(e.message); }).then(function(){ vm.busy = false; });
+          xecaDialog({title: 'Xuất kho XECA', okText: 'Xuất kho',
+            message: 'Xuất phiếu ' + (r.inventory_code || r.inventory) + ' theo FEFO trên kho tổng và báo XECA?'}).then(function(ok){
+            if (!ok) return;
+            vm.busy = true;
+            var hp = vm.handover[r.tp_order];
+            var args = [r.tp_order];
+            if (r.handover_packs_input && hp !== undefined && hp !== null && String(hp).trim() !== '') args.push({handover_packs: Number(hp)});
+            vm.call('xeca.link', 'ship_out', args).then(function(x){
+              toastr.success('Đã xuất kho, đang báo XECA (' + x.lines.length + ' dòng lô). Bấm "In tờ khai" sau ít giây.');
+              vm.load();
+            }).catch(function(e){ toastr.error(e.message); }).then(function(){ vm.busy = false; });
+          });
         },
         printTokhai: function(r){
           // XECA ghi nhật ký in; từ lần thứ hai bản in có dòng "BẢN IN LẠI LẦN n".

@@ -1,0 +1,83 @@
+//- Hộp thoại trong trang thay cho prompt() / confirm() của trình duyệt (lỗi kiểm thử lab 03/12/2026 số 8): hộp của trình duyệt bị chặn
+//- khi người dùng tích "không hiện nữa", không ghi được lý do dài, không bắt buộc nhập được. Dùng: include _dialog.pug trong block script,
+//- trước script của trang. Không thêm thư viện; chữ đưa vào bằng textContent (không chèn HTML).
+//-   xecaDialog({title, message, input, required, placeholder, okText, cancelText, danger, maxLength}) -> Promise
+//-     input = false: bấm đồng ý -> true; huỷ / Esc / bấm ra ngoài -> null.
+//-     input = true : đồng ý -> chữ đã bỏ khoảng trắng hai đầu (required: phải nhập mới đồng ý được); huỷ -> null.
+//- Kiểm thử: test/test_dialog.js.
+script.
+  window.xecaDialog = function(o){
+    o = o || {};
+    return new Promise(function(resolve){
+      var el = function(tag, cls, text){
+        var e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text != null) e.textContent = text;
+        return e;
+      };
+      var wrap = el('div', 'xeca-dialog');
+      wrap.setAttribute('role', 'dialog');
+      wrap.setAttribute('aria-modal', 'true');
+      wrap.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:1060;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.4);';
+      var box = el('div', 'modal-content');
+      box.style.cssText = 'width:540px;max-width:92vw;';
+      var head = el('div', 'modal-header');
+      head.appendChild(el('h5', 'modal-title', o.title || 'Xác nhận'));
+      var body = el('div', 'modal-body');
+      var msg = el('div', '', o.message || '');
+      msg.style.cssText = 'white-space:pre-line;';
+      body.appendChild(msg);
+      var input = null;
+      var err = el('div', 'kt-font-danger mt-1', '');
+      err.style.cssText = 'font-size:12px;';
+      err.hidden = true;
+      if (o.input){
+        input = el('textarea', 'form-control mt-2');
+        input.rows = 2;
+        input.placeholder = o.placeholder || (o.required ? 'Bắt buộc nhập' : 'Không bắt buộc');
+        if (o.maxLength) input.maxLength = o.maxLength;
+        body.appendChild(input);
+        body.appendChild(err);
+      }
+      var foot = el('div', 'modal-footer');
+      var cancel = el('button', 'btn btn-secondary', o.cancelText || 'Không');
+      cancel.type = 'button';
+      var ok = el('button', 'btn ' + (o.danger ? 'btn-danger' : 'btn-brand'), o.okText || 'Đồng ý');
+      ok.type = 'button';
+      foot.appendChild(cancel);
+      foot.appendChild(ok);
+      box.appendChild(head);
+      box.appendChild(body);
+      box.appendChild(foot);
+      wrap.appendChild(box);
+      var done = false;
+      var close = function(v){
+        if (done) return;
+        done = true;
+        document.removeEventListener('keydown', onKey);
+        if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+        resolve(v);
+      };
+      var submit = function(){
+        if (!input) return close(true);
+        var v = String(input.value || '').trim();
+        if (o.required && !v){
+          err.textContent = 'Phải nhập ' + (o.label || 'lý do');
+          err.hidden = false;
+          input.focus();
+          return;
+        }
+        close(v);
+      };
+      var onKey = function(e){
+        if (e.key === 'Escape') close(null);
+        else if (e.key === 'Enter' && !e.shiftKey && (!input || e.target === input)){ if (e.preventDefault) e.preventDefault(); submit(); }
+      };
+      cancel.addEventListener('click', function(){ close(null); });
+      ok.addEventListener('click', submit);
+      wrap.addEventListener('click', function(e){ if (e.target === wrap) close(null); });
+      document.addEventListener('keydown', onKey);
+      document.body.appendChild(wrap);
+      (input || ok).focus();
+    });
+  };
