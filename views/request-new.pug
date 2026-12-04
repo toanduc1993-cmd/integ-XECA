@@ -127,6 +127,43 @@ block main
             b {{preview.used.name || '(trống)'}}
             |  · {{preview.used.phone || '(trống)'}}
           .kt-font-success(v-if="!preview.problems.length && (override.receiver_name || override.receiver_phone)", style="font-size:12px;") Hợp lệ — bấm "Tạo và gửi XECA"
+    //- YCBS-03 đợt 3, Gói I (mục 7.1–7.3): chi tiết mặt hàng của phiếu đã chọn — chỉ khi bật integ.xeca.out_detail_table (máy chủ trả preview.detail).
+    .kt-portlet__body(v-if="form.inventory && preview && preview.detail")
+      h5.mb-2 Mặt hàng của phiếu
+      table.table.table-sm.table-bordered.mb-1
+        thead
+          tr
+            th Mã hàng
+            th Tên hàng
+            th Đơn vị
+            th.text-right Số lượng
+            th.text-right Quy cách
+            th.text-right Số kiện
+            th.text-right Khối lượng (kg)
+            th Lô, hạn dùng (dự kiến)
+        tbody
+          tr(v-for="l in preview.detail.lines", :key="l.line", :class="{'kt-bg-light-danger': l.problems.length}")
+            td {{l.product_code}}
+            td {{l.product_name}}
+              div.kt-font-danger(v-for="p in l.problems", style="font-size:12px;") {{p.text}}{{p.block ? ' — sẽ không tạo được lệnh' : ' — cảnh báo'}}
+            td {{l.unit}}
+            td.text-right {{numFmt(l.quantity)}}
+            td.text-right
+              span(v-if="l.items_per_box") {{numFmt(l.items_per_box)}}
+              span.kt-font-danger.kt-font-bold(v-else) thiếu
+            td.text-right {{l.qty_box == null ? '' : numFmt(l.qty_box)}}{{l.pack_estimated ? ' (gói tính)' : ''}}
+            td.text-right {{numFmt(l.weight)}}
+            td(style="font-size:12px;")
+              div(v-for="(x, i) in l.lots", :key="i") Lô {{x.lot || '—'}} · HSD {{x.expired_date || 'thiếu'}} · {{numFmt(x.quantity)}} (dự kiến)
+        tfoot
+          tr
+            th(colspan="3") Tổng
+            th.text-right {{numFmt(preview.detail.total.quantity)}}
+            th
+            th.text-right {{preview.detail.total.qty_box == null ? '' : numFmt(preview.detail.total.qty_box)}}
+            th.text-right {{numFmt(preview.detail.total.weight)}}
+            th
+      .text-muted(style="font-size:12px;") Lô và hạn dùng là dự kiến theo cách giữ lô khi tạo lệnh (hết hạn trước xuất trước, bỏ lô thiếu hạn dùng); Lilog giữ lô thật khi bấm "Tạo và gửi XECA".
 
   .kt-portlet(v-if="form.leg === 1")
     .kt-portlet__head
@@ -233,6 +270,9 @@ block script
       },
       created: function(){ this.loadOptions(); },
       methods: {
+        // YCBS-03 đợt 3, Gói I: số kiểu Việt Nam (dấu chấm nghìn, dấu phẩy thập phân, tối đa 3 chữ số lẻ).
+        numFmt: function(n){ if (n == null || n === '') return ''; var v = Math.round(Number(n) * 1000) / 1000; var p = String(Math.abs(v)).split('.');
+          return (v < 0 ? '-' : '') + p[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (p[1] ? ',' + p[1] : ''); },
         call: function(method, args){
           return this.$http.post('#{url("common-model-execute")}', {model: 'xeca.link', method: method, args: args})
             .then(function(res){ if (!res.body.ok) throw new Error(res.body.message); return res.body.result; });

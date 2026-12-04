@@ -71,6 +71,11 @@ function settingDefs(){
             description: 'true = dòng Lilog chưa có số kiện mà mặt hàng có quy cách thì gói tính số lượng ÷ số đơn vị một thùng, gửi XECA kèm dấu ' +
                 '"gói tính"; false (mặc định) = để trống. Bật sau khi XECA đợt 3 đã lên',
             datatype: 'string', _value: 'false'},
+        // YCBS-03 đợt 3, Gói I (mục 7.1–7.3). Chỉ đổi màn hình Lilog, không đổi dữ liệu gửi XECA.
+        {id: KEYS.OUT_DETAIL_TABLE, name: 'XECA - Bảng chi tiết mặt hàng khi chọn phiếu xuất kho',
+            description: 'true = chọn phiếu xuất kho ở "Tạo yêu cầu XECA" chặng 2 thì hiện bảng mặt hàng, lô và hạn dùng dự kiến, số kiện, ' +
+                'khối lượng, đánh dấu đỏ dòng thiếu; false (mặc định) = như cũ',
+            datatype: 'string', _value: 'false'},
     ];
     return settings.map(s => Object.assign({}, base, s));
 }
