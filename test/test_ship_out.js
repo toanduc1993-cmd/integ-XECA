@@ -297,7 +297,7 @@ describe('YCBS-03 Gói H — chưa có xác nhận của đối tác thì không
         });
     }
 
-    it('should allow every status from confirmed onwards', async () => {
+    it('should allow every status from confirmed until the XECA driver picks up', async () => {
         for (const status of ['confirmed', 'scheduled', 'hn_assigned', 'hn_accepted']){
             const state = {link: Object.assign(baseLink(), {xeca_status: status}), lines: lines(), stock: {501: [lot(901, 1, 100)]},
                 batches: {1: {batch_id: 'A'}}};
@@ -349,5 +349,42 @@ describe('YCBS-03 Gói H (bước 4.3, phương án A) — chỉ xuất kho khi 
             assert.equal(r.report_no, 1, JSON.stringify(settings));
             assert.equal(db.shipped.length, 1);
         }
+    });
+});
+
+// Lỗi kiểm thử lab 03/12/2026 số 4: nút "Xuất kho XECA" hiện với đơn chặng 1 đã qua bước nhận hàng (chưa có báo xuất kho có dòng).
+describe('Lỗi lab 03/12 số 4 — tài xế XECA đã nhận hàng thì không "Xuất kho XECA" nữa', () => {
+    const linkStatus = require('../lib/link-status');
+    const PAST = linkStatus.CONFIRMED_STATUSES.filter(s => !linkStatus.SHIP_OUT_STATUSES.includes(s));
+    const lines = () => [{id: 11, inventory: 9, product: 501, status: LINE_STATUS.NEW, unit: 3, quantity: 20, qty_base: 20}];
+
+    it('should cover every confirmed status after pickup (from "Đang chuyển ra bến")', () => {
+        assert.deepEqual(linkStatus.SHIP_OUT_STATUSES, ['confirmed', 'scheduled', 'hn_assigned', 'hn_accepted']);
+        assert.ok(PAST.includes('picked_up') && PAST.includes('in_transit') && PAST.includes('closed'));
+    });
+
+    for (const status of PAST){
+        it(`should refuse when xeca_status = ${status}, before touching stock, and not report to XECA`, async () => {
+            // Lần báo trước không có dòng (XECA từ chối) — trường hợp làm hiện lại nút.
+            const state = {link: Object.assign(baseLink(), {xeca_status: status, shipped_report_no: 1, shipped_lines: []}), lines: lines(),
+                stock: {501: [lot(901, 1, 100)]}};
+            const db = fakeDb(state);
+            await assert.rejects(shipOut(db, {}, 5, enqueue(db)),
+                e => e instanceof ShipOutError && e.code === 'PAST_PICKUP' && /tài xế XECA đã nhận hàng/.test([].concat(e.details)[0]));
+            assert.equal(db.shipped.length, 0, 'không xuất kho — tồn kho không đổi');
+            assert.equal(db.jobs.length, 0, 'không báo XECA');
+            assert.ok(!db.calls.some(c => /^UPDATE/.test(c.sql)), 'không ghi gì');
+        });
+    }
+
+    it('should not save "Tổng số kiện thực giao" for an order past pickup (model ship_out)', async () => {
+        const XecaLink = require('../models/xeca.link');
+        const m = Object.create(XecaLink.prototype);
+        const state = {link: Object.assign(baseLink(), {xeca_status: 'picked_up'}), lines: lines(), stock: {}, settings: {'integ.xeca.handover_packs_input': 'true'}};
+        const db = fakeDb(state);
+        m.db = db; m.pool = db.pool; m.context = {};
+        m._check_ship = async id => Number(id);
+        await assert.rejects(m.ship_out(5, {handover_packs: 3}), /tài xế XECA đã nhận hàng/);
+        assert.ok(!db.calls.some(c => /^UPDATE xeca_link SET handover_packs/.test(c.sql)), 'không ghi số kiện');
     });
 });

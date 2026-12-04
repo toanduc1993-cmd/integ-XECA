@@ -148,4 +148,24 @@ describe('YCBS-03 Gói H — nút "Gửi lại" chỉ khi lần gửi gần nh�
         const off = await model(rows, 'false').m.list_tab({tab: 'confirmed'});
         assert.deepEqual(off.map(r => [r.require_driver, r.driver_wait]), [[false, false], [false, false], [false, false], [false, false]]);
     });
+
+    it('should flag "Xuất kho XECA" as blocked for leg 1 orders past pickup (lỗi lab 03/12 số 4)', async () => {
+        const rows = () => [
+            {tp_order: 1, leg: 1, xeca_status: 'hn_accepted', xeca_request_id: 'r', tp_order_status: 20, shipped_report_no: 0},
+            {tp_order: 2, leg: 1, xeca_status: 'picked_up', xeca_request_id: 'r', tp_order_status: 20, shipped_report_no: 1, shipped_lines: []},
+            {tp_order: 3, leg: 1, xeca_status: 'in_transit', xeca_request_id: 'r', tp_order_status: 20, shipped_report_no: 0, partner: 'Sao Nghệ'},
+            {tp_order: 4, leg: 2, xeca_status: 'shipped', xeca_request_id: 'r', tp_order_status: 20},
+        ];
+        const r = await model(rows, 'false').m.list_tab({tab: 'confirmed'});
+        assert.deepEqual(r.map(x => x.ship_out_block === null), [true, false, false, true]);
+        assert.match(r[2].ship_out_block, /^Đơn XECA đang ở "Đang về kho Sao Nghệ" — tài xế XECA đã nhận hàng/);
+    });
+
+    it('should show the "Xuất kho XECA" button only when ship_out_block is empty (màn "Vận đơn gửi XECA")', () => {
+        const pug = fs.readFileSync(path.join(__dirname, '..', 'views', 'links.pug'), 'utf8');
+        const i = pug.indexOf(') Xuất kho XECA');
+        const block = pug.lastIndexOf('template(v-else-if=', i);
+        assert.match(pug.slice(block, pug.indexOf('\n', block)), /template\(v-else-if="!reported\(r\) && !r\.ship_out_block"\)/);
+        assert.match(pug, /span\.kt-font-muted\(v-else-if="!reported\(r\)"[^)]*:title="r\.ship_out_block"\) Tài xế XECA đã nhận hàng/);
+    });
 });

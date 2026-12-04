@@ -191,6 +191,8 @@ class XecaLink extends Model {
             // Bước 4.3 (phương án A): chờ tài xế XECA nhận việc thay cho nút "Xuất kho XECA" (khi bật thiết lập); lệch kho; "Gửi lại".
             require_driver: requireDriver,
             driver_wait: requireDriver && r.leg === 1 && !r.driver_accepted_at && !linkStatus.shipReported(r),
+            // Lỗi kiểm thử lab 03/12/2026 số 4: nút "Xuất kho XECA" chỉ khi tài xế XECA chưa nhận hàng (máy chủ cũng chặn — lib/ship-out.js).
+            ship_out_block: r.leg === 1 ? linkStatus.shipOutBlock(r) : null,
             ship_report_pending: linkStatus.shipReportPending(r),
             can_resend: !linkStatus.resendBlock(r, r.tp_order_status),
             // Gói J: báo thiếu của tài xế XECA ở bước 7.
@@ -319,6 +321,10 @@ class XecaLink extends Model {
         if (hp != null && hp !== '' && await settings.readBool(this, settings.KEYS.HANDOVER_PACKS_INPUT)){
             const n = Number(hp);
             if (!Number.isInteger(n) || n < 0 || n > 100000) throw new Error('Tổng số kiện thực giao phải là số nguyên từ 0');
+            // Không ghi số kiện cho đơn không còn xuất kho được (đã qua bước nhận hàng — lỗi kiểm thử lab 03/12/2026 số 4).
+            const link = (await this.pool.query('SELECT * FROM xeca_link WHERE tp_order = $1', [id])).rows[0];
+            const blocked = link && linkStatus.shipOutBlock(link);
+            if (blocked) throw new Error(blocked);
             await this.pool.query('UPDATE xeca_link SET handover_packs = $2, updated_at = NOW() WHERE tp_order = $1', [id, n]);
         }
         return readable(shipOut.shipOut(this.db, this.context, id, this._enqueue()));

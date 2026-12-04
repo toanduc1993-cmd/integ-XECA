@@ -70,7 +70,7 @@ describe('YCBS-03 Gói C — dòng gửi XECA mang số kiện Lilog nguyên gi�
 
 /** Thế giới giả: một vận đơn chặng 1, xeca_link, thiết lập; ghi lại câu SQL. */
 function world({on = true, link = {}} = {}){
-    const st = {link: Object.assign({tp_order: 901, inventory: 9, leg: 1, xeca_request_id: 'r-901', xeca_code: 'KV1-THU-C1', shipped_report_no: 1,
+    const st = {link: Object.assign({tp_order: 901, inventory: 9, leg: 1, xeca_request_id: 'r-901', xeca_code: 'KV1-THU-C1', xeca_status: 'hn_accepted', shipped_report_no: 1,
         shipped_lines: [{source_line_id: '126', lot: '110', expired_date: '2027-11-30', qty: 20, qty_box: 1.67},
             {source_line_id: '126', lot: '125', expired_date: '2027-05-31', qty: 5, qty_box: 0.42}],
         last_shipped_at: '2026-12-02T02:00:00.000Z', handover_packs: null}, link), sql: []};
