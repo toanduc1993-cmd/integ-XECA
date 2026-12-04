@@ -45,6 +45,7 @@ block main
           tr(v-if="!rows.length")
             td.kt-font-muted(colspan="8") Không có đề xuất
 block script
+  include _dialog.pug
   script.
     var app = new Vue({
       el: '#vueapp',
@@ -62,13 +63,19 @@ block script
             .then(function(r){ vm.rows = r; }).catch(function(e){ toastr.error(e.message); });
         },
         approve: function(r){
-          var vm = this, note = prompt('Ghi chú duyệt (không bắt buộc):') || '';
-          vm.call('approve', [r.id, note]).then(function(x){ toastr.success(x.next); vm.load(); }).catch(function(e){ toastr.error(e.message); });
+          var vm = this;
+          xecaDialog({title: 'Duyệt đề xuất đổi lô', okText: 'Duyệt', message: 'Ghi chú duyệt:', input: true, required: false, maxLength: 250}).then(function(note){
+            if (note === null) return;
+            vm.call('approve', [r.id, note]).then(function(x){ toastr.success(x.next); vm.load(); }).catch(function(e){ toastr.error(e.message); });
+          });
         },
         reject: function(r){
-          var vm = this, note = prompt('Lý do từ chối:');
-          if (!note) return;
-          vm.call('reject', [r.id, note]).then(function(){ vm.load(); }).catch(function(e){ toastr.error(e.message); });
+          var vm = this;
+          xecaDialog({title: 'Từ chối đề xuất đổi lô', okText: 'Từ chối', danger: true, message: 'Lý do từ chối:', input: true, required: true,
+            maxLength: 250}).then(function(note){
+            if (note === null) return;
+            vm.call('reject', [r.id, note]).then(function(){ vm.load(); }).catch(function(e){ toastr.error(e.message); });
+          });
         },
         fmt: function(ts){ return ts ? new Date(ts).toLocaleString('vi-VN') : ''; }
       }
