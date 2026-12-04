@@ -7,6 +7,12 @@ const QUEUE = 'xeca-push';
 // Gửi lại tối đa ≈ 24 giờ (90 s × (2^10 − 1) ≈ 25,6 giờ), hết lượt thì thông báo — YCBS-01 §11.1.
 const JOB_OPTS = {attempts: 11, backoff: {type: 'exponential', delay: 90_000}, removeOnComplete: 100, removeOnFail: false};
 
+/** Chi tiết lỗi để ghi: details của lỗi; không có mà mã khác câu lỗi thì giữ câu lỗi gốc. */
+function errorDetails(err){
+    if (err.details && [].concat(err.details).length) return [].concat(err.details);
+    return err.code && err.message && err.message !== err.code ? [err.message] : undefined;
+}
+
 function listen(db){
     if (!db.redis) return;
     const log = db.app.logger;
@@ -14,21 +20,23 @@ function listen(db){
     q.process(async job => push.run(db, job.data));
     q.on('failed', async (job, err) => {
         const max = (job.opts && job.opts.attempts) || JOB_OPTS.attempts;
+        // Giữ câu lỗi gốc (lỗi kiểm thử lab 03/12/2026 số 7): lỗi mạng có mã ngắn (ECONNREFUSED, ECONNABORTED) — trước đây chỉ ghi mã.
+        const details = errorDetails(err);
         // Ghi lỗi NGAY từ lần đầu để màn "Vận đơn gửi XECA" thấy (trước đây chỉ ghi khi hết lượt -> hàng giờ).
         const final = job.attemptsMade >= max;
         const tag = final ? `hết ${max} lần thử` : `lần ${job.attemptsMade}/${max}, sẽ tự thử lại`;
         if (final){
             log.error({tp_order: job.data.tp_order, kind: job.data.kind, err: err.message}, 'xeca push failed permanently');
-            await push.notifyError(db, job.data.tp_order, {code: `Hết ${max} lần thử (≈ 24 giờ): ${err.code || err.message}`, details: err.details})
+            await push.notifyError(db, job.data.tp_order, {code: `Hết ${max} lần thử (≈ 24 giờ): ${err.code || err.message}`, details})
                 .catch(() => {});
         }
         await push.saveError(db, job.data.tp_order, Object.assign(new Error(err.message), {
-            code: `(${tag}) ${err.code || err.message}`, details: err.details,
+            code: `(${tag}) ${err.code || err.message}`, details,
         })).catch(() => {});
         // Báo xuất kho chưa tới XECA (mạng / XECA lỗi): cảnh báo lệch kho cho tới khi gửi được (YCBS-03 Gói H).
         if (job.data.kind === 'stock_shipped'){
             await push.saveShipReportError(db, job.data.tp_order, Object.assign(new Error(err.message), {
-                code: `(${tag}) ${err.code || err.message}`, details: err.details})).catch(() => {});
+                code: `(${tag}) ${err.code || err.message}`, details})).catch(() => {});
         }
     });
 
@@ -75,4 +83,4 @@ function enqueue(db, job, tag){
     return db.addJob(db.queue(QUEUE), job, Object.assign({jobId: id}, JOB_OPTS));
 }
 
-module.exports = {listen, resend, enqueue, QUEUE, JOB_OPTS};
+module.exports = {listen, resend, enqueue, errorDetails, QUEUE, JOB_OPTS};
