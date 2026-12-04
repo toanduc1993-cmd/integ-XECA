@@ -82,6 +82,10 @@ block main
                 button.btn.btn-sm.btn-brand.mr-1(v-else-if="canCreate && r.tp_order_status === 1", @click="continueRequest(r)", title="Vận đơn còn nháp: giữ lô (chặng 2) rồi chuyển Sẵn sàng") Thử lại
                 //- Chỉ khi lần gửi gần nhất bị lỗi; đơn đối tác đã xác nhận thì không (máy chủ cũng chặn — lib/link-status.js resendBlock).
                 button.btn.btn-sm.btn-outline-brand.mr-1(v-else-if="canManage && r.can_resend", @click="resend(r)", title="Lần gửi gần nhất bị lỗi — gửi lại") Gửi lại
+                //- Lỗi kiểm thử lab 03/12/2026 số 5: gửi XECA bị lỗi, chưa tới XECA (vd thiếu khối lượng) — huỷ vận đơn, nhả lô (máy chủ: cancel_rejected).
+                button.btn.btn-sm.btn-outline-danger.mr-1(v-if="canCreate && r.can_cancel_unsent", @click="cancelRejected(r)", :disabled="busy",
+                  title="Vận đơn chưa tới XECA: huỷ vận đơn, nhả lô đang giữ; phiếu do màn Tạo yêu cầu XECA tạo thì huỷ cả phiếu") Huỷ
+                div.kt-font-muted(v-if="r.missing_weight", style="font-size:11px; white-space:normal;") Bổ sung khối lượng trên danh mục sản phẩm rồi bấm "Gửi lại", hoặc "Huỷ"
               button.btn.btn-sm.btn-outline-warning.mr-1(v-if="canShip && r.leg === 1 && r.tab === 'confirmed'", @click="closeShortage(r)") Chốt chênh lệch
               //- Xuất kho / in tờ khai chỉ khi đối tác đã xác nhận (Gói H §3.4 — máy chủ cũng chặn) và người xem có quyền
               //- "XECA - Xuất kho, in tờ khai"; không có quyền thì hiện ghi chú thay cho nút.
@@ -258,7 +262,7 @@ block script
         },
         cancelRejected: function(r){
           var vm = this;
-          var reason = prompt('Huỷ vận đơn ' + (r.tp_order_code || r.tp_order) + ' (đối tác đã từ chối). Lô đang giữ được nhả; phiếu do màn Tạo yêu cầu XECA tạo thì huỷ cả phiếu, phiếu xuất kho có sẵn thì giữ. Lý do huỷ (không bắt buộc):', '');
+          var reason = prompt('Huỷ vận đơn ' + (r.tp_order_code || r.tp_order) + (r.can_cancel_unsent ? ' (gửi XECA bị lỗi, chưa tới XECA)' : ' (đối tác đã từ chối)') + '. Lô đang giữ được nhả; phiếu do màn Tạo yêu cầu XECA tạo thì huỷ cả phiếu, phiếu xuất kho có sẵn thì giữ. Lý do huỷ (không bắt buộc):', '');
           if (reason === null) return;
           vm.busy = true;
           vm.call('xeca.link', 'cancel_rejected', [{tp_order: r.tp_order, reason: reason}]).then(function(x){

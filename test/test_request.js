@@ -195,6 +195,21 @@ describe('Tạo yêu cầu XECA — điều phối', () => {
         assert.ok(!calls.some(c => c.sql === 'BEGIN'));
     });
 
+    // Lỗi kiểm thử lab 03/12/2026 số 5: mặt hàng thiếu khối lượng — trước đây vẫn lập phiếu + vận đơn, gửi XECA mới báo lỗi.
+    it('should refuse a product without weight before writing anything (both creation screens)', async () => {
+        const noWeight = ['SELECT code, name FROM product WHERE id = ANY($1::int[]) AND NOT (COALESCE(weight', [{code: 'DAUAN', name: 'Dầu'}]];
+        const {model, calls} = fakeModel({routes: [noWeight].concat(CONFIG_ROUTES)});
+        await assert.rejects(C.createRequest(model, base()), e => e instanceof R.RequestError &&
+            /^DAUAN \(Dầu\): thiếu khối lượng \(kg\) trên danh mục sản phẩm/.test(e.details[0]));
+        assert.ok(!calls.some(c => c.sql === 'BEGIN'), 'không mở giao dịch ghi');
+        const chk = calls.find(c => c.sql.includes('COALESCE(weight, 0) > 0'));
+        assert.deepEqual(chk.params, [[51842]]);
+        // Khối lượng đủ: câu kiểm không trả dòng nào -> tạo như cũ.
+        const ok = fakeModel({routes: CONFIG_ROUTES.concat([['SELECT status FROM tp_order', [{status: 1}]]])});
+        const r = await C.createRequest(ok.model, base());
+        assert.equal(r.tp_order, 700);
+    });
+
     it('should create inventory + order in one transaction and move to READY', async () => {
         let readied = null;
         const routes = CONFIG_ROUTES.concat([['SELECT status FROM tp_order', [{status: 1}]]]);
@@ -273,6 +288,13 @@ describe('Tạo lệnh giao XECA từ phiếu OUT có sẵn (b14, YCBS-01 §5.6)
         ['SELECT status FROM tp_order', [{status: 1}]],
     ].concat(CONFIG_ROUTES);
     const input = {inventory: 900, planned_date: '2026-10-29', client_ref: OUT_REF};
+
+    it('should refuse an existing OUT with a product without weight, before writing anything (lỗi lab 03/12 số 5)', async () => {
+        const noWeight = ['SELECT code, name FROM product WHERE id = ANY($1::int[]) AND NOT (COALESCE(weight', [{code: 'SP1', name: 'Sp'}]];
+        const {model, calls} = fakeModel({routes: [noWeight].concat(outRoutes())});
+        await assert.rejects(C.createFromOut(model, input), e => /SP1 \(Sp\): thiếu khối lượng/.test(e.details[0]));
+        assert.ok(!calls.some(c => c.sql === 'BEGIN' || c.sql.startsWith('INSERT INTO xeca_link')));
+    });
 
     it('should create the order, save the hold plan, hold lots and move to READY', async () => {
         const held = [];
