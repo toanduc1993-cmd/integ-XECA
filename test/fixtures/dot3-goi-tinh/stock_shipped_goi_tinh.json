@@ -1,0 +1,23 @@
+{
+  "event_type": "transport_request.stock_shipped",
+  "event_id": "00000000-0000-4000-8000-0000000000d1",
+  "timestamp": "2026-12-04T03:00:00.000Z",
+  "source": "lilog-btcom",
+  "version": "v1",
+  "payload": {
+    "source_id": "64",
+    "inventory_code": "CK29",
+    "report_no": 2,
+    "shipped_at": "2026-12-04T02:00:00.000Z",
+    "lines": [
+      {
+        "source_line_id": "201",
+        "lot": "65",
+        "expired_date": "2027-06-30",
+        "qty": 48,
+        "qty_box": 2,
+        "qty_box_source": "package"
+      }
+    ]
+  }
+}

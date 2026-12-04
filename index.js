@@ -66,6 +66,11 @@ function settingDefs(){
             description: 'true = số kiện gửi XECA khi báo xuất kho lấy theo dòng gốc gói lưu lúc xuất kho, chia cho các lô, tổng đúng số Lilog ' +
                 'của dòng gốc; false (mặc định) = cộng các dòng tách như cũ',
             datatype: 'string', _value: 'false'},
+        // YCBS-03 đợt 3 (Phần 2, việc 12 — C4). Đổi dữ liệu gửi XECA (trường qty_box_source): chỉ bật khi XECA Kho vận đợt 3 đã lên.
+        {id: KEYS.PACKS_FROM_PACKAGING, name: 'XECA - Gói tính số kiện khi Lilog để trống',
+            description: 'true = dòng Lilog chưa có số kiện mà mặt hàng có quy cách thì gói tính số lượng ÷ số đơn vị một thùng, gửi XECA kèm dấu ' +
+                '"gói tính"; false (mặc định) = để trống. Bật sau khi XECA đợt 3 đã lên',
+            datatype: 'string', _value: 'false'},
     ];
     return settings.map(s => Object.assign({}, base, s));
 }

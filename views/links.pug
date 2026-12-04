@@ -169,8 +169,9 @@ block main
                         td.text-right {{num(l.quantity)}}
                         td.text-right {{num(l.weight)}}
                         //- YCBS-03 Gói C: số kiện Lilog; dòng chưa có số kiện thì đánh dấu đỏ — chỉ khi bật
+                        //- YCBS-03 đợt 3, việc 12: "(gói tính)" — số tính từ quy cách khi Lilog để trống (bật integ.xeca.packs_from_packaging).
                         td(v-if="details[r.tp_order].packs_enabled", style="white-space:nowrap;")
-                          span(v-if="!l.missing_pack") {{l.packs}}
+                          span(v-if="!l.missing_pack") {{l.packs}}{{l.pack_estimated ? ' (gói tính)' : ''}}
                           span.kt-font-danger.kt-font-bold(v-else, title="Dòng phiếu chưa có số kiện (thường do mặt hàng chưa khai quy cách đóng gói lúc lập phiếu)") chưa có số kiện
                         td(v-if="details[r.tp_order].lot_mode", style="font-size:12px;")
                           div(v-for="(x, i) in l.lots", :key="i") Lô {{x.lot || '—'}} · HSD {{fmtDay(x.expired_date)}} · {{num(x.quantity)}}
@@ -184,6 +185,7 @@ block main
                         th.text-right {{num(details[r.tp_order].total.weight)}}
                         th(v-if="details[r.tp_order].packs_enabled", style="white-space:nowrap;")
                           span {{details[r.tp_order].total.packs_text || '—'}}
+                          span.kt-font-muted(v-if="details[r.tp_order].total.pack_estimated", style="font-size:11px;")  (có số gói tính)
                           div.kt-font-muted(v-if="details[r.tp_order].total.handover_packs != null", style="font-size:11px; font-weight:normal;") Thực giao: {{details[r.tp_order].total.handover_packs}} kiện
                         th(v-if="details[r.tp_order].lot_mode")
                 .col-lg-4

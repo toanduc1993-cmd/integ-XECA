@@ -1,0 +1,33 @@
+[
+  {
+    "source_line_id": "126",
+    "product_code": "NUOC500",
+    "product_name": "Nước suối 500ml",
+    "unit": "CHAI",
+    "qty": 25,
+    "weight": 13,
+    "unit_weight": 0.52,
+    "qty_box": 2.08,
+    "qty_box_source": "package"
+  },
+  {
+    "source_line_id": "127",
+    "product_code": "DAU1L",
+    "product_name": "Dầu ăn Neptune 1L",
+    "unit": "THUNG",
+    "qty": 3,
+    "weight": 34.2,
+    "unit_weight": 11.4,
+    "qty_box": 3
+  },
+  {
+    "source_line_id": "128",
+    "product_code": "MUOI1",
+    "product_name": "Muối i-ốt 1kg",
+    "unit": "GOI",
+    "qty": 2,
+    "weight": 2,
+    "unit_weight": 1,
+    "qty_box": null
+  }
+]
