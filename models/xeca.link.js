@@ -8,6 +8,7 @@ const rejected = require('../lib/cancel-rejected');
 const settings = require('../lib/settings');
 const orderDetail = require('../lib/order-detail');
 const shortage = require('../lib/shortage');
+const {closeReturned} = require('../lib/close-returned');
 const {LINE_STATUS} = require('../lib/payload');
 
 /** Phiếu chuyển kho còn dòng đã xuất chưa nhận (k = xeca_link) — điều kiện "Chốt chênh lệch". */
@@ -301,6 +302,8 @@ class XecaLink extends Model {
         await shortage.save(this.db, id, rec);
         await this.db.getModel('tp.order.history', this.context).write({tporder: id, category: 'xeca', who: this.user.username,
             action: 'XECA: thủ kho duyệt nhập lại phần chênh tài xế báo thiếu', info: {receipt: r.receipt, report_no: r.report_no, lines: rec.lines}});
+        // YCBS-03 đợt 3 (việc 10 — C1): kho trung chuyển đã nhập kho xong thì tự đóng phần vừa nhập lại còn treo (khi bật thiết lập).
+        await closeReturned(this.db, this.context, id).catch(() => {});
         return {ok: true, receipt: r.receipt, report_no: r.report_no, all_zero: !!rec.all_zero};
     }
 
@@ -360,7 +363,10 @@ class XecaLink extends Model {
     async return_diff(args){
         const a = args || {};
         const id = await this._check_ship(a.tp_order);
-        return readable(shipOut.returnDiff(this.db, this.context, id, a.items, this._enqueue()));
+        const r = await readable(shipOut.returnDiff(this.db, this.context, id, a.items, this._enqueue()));
+        // YCBS-03 đợt 3 (việc 10 — C1): như approve_shortage.
+        await closeReturned(this.db, this.context, id).catch(() => {});
+        return r;
     }
 
     /** "Gửi lại lô / HSD" sau khi BTCOM sửa trên phiếu. */

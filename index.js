@@ -56,6 +56,11 @@ function settingDefs(){
             description: 'true = không tạo yêu cầu XECA khi có mặt hàng thiếu quy cách (số đơn vị một thùng); false (mặc định) = chỉ cảnh báo. ' +
                 'Bật khi BTCOM bổ sung xong danh mục (lệnh xuat-ban-ke.js)',
             datatype: 'string', _value: 'false'},
+        // YCBS-03 đợt 3 (Phần 2, việc 10 — C1). Tài khoản dịch vụ cần quyền wh_inv_close_shortage (quản trị Lilog cấp — ghi chú phát hành).
+        {id: KEYS.AUTO_CLOSE_RETURNED, name: 'XECA - Tự đóng phần đã nhập lại kho tổng trên phiếu chuyển kho',
+            description: 'true = kho trung chuyển nhập kho xong thì gói tự chốt phần đã nhập lại kho tổng còn treo trên phiếu chuyển kho, ' +
+                'lý do ghi mã phiếu nhập trả; false (mặc định) = như cũ',
+            datatype: 'string', _value: 'false'},
     ];
     return settings.map(s => Object.assign({}, base, s));
 }
