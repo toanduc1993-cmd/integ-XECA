@@ -8,6 +8,10 @@ const rejected = require('../lib/cancel-rejected');
 const settings = require('../lib/settings');
 const orderDetail = require('../lib/order-detail');
 const shortage = require('../lib/shortage');
+const {LINE_STATUS} = require('../lib/payload');
+
+/** Phiếu chuyển kho còn dòng đã xuất chưa nhận (k = xeca_link) — điều kiện "Chốt chênh lệch". */
+const UNRECEIVED_SQL = `EXISTS (SELECT 1 FROM wh_inventory_line u WHERE u.inventory = k.inventory AND u.status = ${LINE_STATUS.SHIPPED})`;
 
 /**
  * Lỗi của lib/ship-out.js mang mã ở `message`, câu cho người dùng ở `details` — giao diện chỉ hiện `message`, nên đổi sang câu chữ
@@ -73,6 +77,8 @@ class XecaLink extends Model {
             resend_ship_report: auth.SHIP.id,
             // YCBS-03 Gói J: thủ kho kho tổng (quyền xuất kho XECA, được gán chủ hàng và kho nguồn).
             approve_shortage: auth.SHIP.id, decline_shortage: auth.SHIP.id,
+            // Lỗi kiểm thử lab 03/12/2026 số 6: "Chốt chênh lệch" qua gói để kiểm điều kiện; hàm của Lilog tự kiểm quyền wh_inv_close_shortage.
+            close_shortage: auth.SHIP.id,
             // YCBS-03 Gói H (quyết định 7): quyền tạo yêu cầu XECA + kiểm chủ hàng; hàm của Lilog tự kiểm quyền đổi trạng thái.
             list_tab: auth.VIEW.id, tab_counts: auth.VIEW.id, order_detail: auth.VIEW.id,
             cancel_rejected: auth.CREATE.id, reopen_rejected: auth.CREATE.id, resend_rejected: auth.CREATE.id,
@@ -176,7 +182,8 @@ class XecaLink extends Model {
         const extra = this._filterWhere(a.filter, params);
         const rows = (await this.pool.query(
             `SELECT k.*, o.code AS tp_order_code, o.status AS tp_order_status, i.code AS inventory_code, h.partner,
-                    EXISTS (SELECT 1 FROM wh_inventory_line l WHERE l.inventory = k.inventory AND l.status = ${rejected.LINE.ON_HOLD}) AS has_held
+                    EXISTS (SELECT 1 FROM wh_inventory_line l WHERE l.inventory = k.inventory AND l.status = ${rejected.LINE.ON_HOLD}) AS has_held,
+                    ${UNRECEIVED_SQL} AS has_unreceived
              FROM xeca_link k
              LEFT JOIN tp_order o ON o.id = k.tp_order
              LEFT JOIN wh_inventory i ON i.id = k.inventory
@@ -196,6 +203,8 @@ class XecaLink extends Model {
             driver_wait: requireDriver && r.leg === 1 && !r.driver_accepted_at && !linkStatus.shipReported(r),
             // Lỗi kiểm thử lab 03/12/2026 số 4: nút "Xuất kho XECA" chỉ khi tài xế XECA chưa nhận hàng (máy chủ cũng chặn — lib/ship-out.js).
             ship_out_block: r.leg === 1 ? linkStatus.shipOutBlock(r) : null,
+            // Lỗi kiểm thử lab 03/12/2026 số 6: "Chốt chênh lệch" chỉ khi đã xuất kho, kho trung chuyển nhập xong, còn dòng chưa nhận.
+            can_close_shortage: !linkStatus.closeShortageBlock(r, r.has_unreceived),
             ship_report_pending: linkStatus.shipReportPending(r),
             can_resend: !linkStatus.resendBlock(r, r.tp_order_status),
             // Gói J: báo thiếu của tài xế XECA ở bước 7.
@@ -227,6 +236,20 @@ class XecaLink extends Model {
             `SELECT count(*)::int AS n FROM xeca_link k WHERE k.shortage->>'state' = 'pending'
                AND (k.shortage->>'report_no')::int = COALESCE(k.shipped_report_no, 0)${extra}`, params)).rows[0].n;
         return out;
+    }
+
+    /**
+     * "Chốt chênh lệch" (chặng 1): phần đã xuất mà kho trung chuyển không nhận là hao hụt — gọi wh.inventory.close_shortage của Lilog
+     * (tự kiểm quyền, lý do bắt buộc) sau khi kiểm đơn đã xuất kho, kho trung chuyển đã nhập xong (lib/link-status.js closeShortageBlock).
+     * @param {{tp_order, reason}} args
+     */
+    async close_shortage(args){
+        const a = typeof args === 'object' && args ? args : {tp_order: args};
+        const id = await this._check_ship(a.tp_order);
+        const link = (await this.pool.query(`SELECT k.*, ${UNRECEIVED_SQL} AS has_unreceived FROM xeca_link k WHERE k.tp_order = $1`, [id])).rows[0];
+        const block = linkStatus.closeShortageBlock(link, link && link.has_unreceived);
+        if (block) throw new Error(block);
+        return this.db.getModel('wh.inventory', this.context).close_shortage(link.inventory, [], a.reason);
     }
 
     /** "Huỷ" vận đơn bị đối tác từ chối (hoặc làm tiếp lần huỷ dở): {tp_order, reason?}. */

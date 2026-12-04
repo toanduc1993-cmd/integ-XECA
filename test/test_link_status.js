@@ -175,6 +175,47 @@ describe('YCBS-03 Gói H — nút "Gửi lại" chỉ khi lần gửi gần nh�
         assert.match(pug, /div\.kt-font-muted\(v-if="r\.missing_weight"[^)]*\) Bổ sung khối lượng trên danh mục sản phẩm/);
     });
 
+    // Lỗi kiểm thử lab 03/12/2026 số 6: "Chốt chênh lệch" hiện cả khi chưa xuất kho.
+    it('should allow "Chốt chênh lệch" only after ship-out and hub stock-in, with lines still unreceived', () => {
+        const shippedLink = o => Object.assign({leg: 1, shipped_report_no: 1, shipped_lines: [{source_line_id: '1', qty: 2}]}, o);
+        assert.match(S.closeShortageBlock({leg: 2, xeca_status: 'closed'}, true), /chặng 1/);
+        assert.match(S.closeShortageBlock({leg: 1, xeca_status: 'hn_accepted', shipped_report_no: 0}, true), /^Chưa "Xuất kho XECA"/);
+        assert.match(S.closeShortageBlock(shippedLink({xeca_status: 'in_transit', partner: 'Sao Nghệ'}), true),
+            /^Đơn XECA đang ở "Đang về kho Sao Nghệ" — chỉ chốt chênh lệch sau khi kho trung chuyển nhập kho xong/);
+        for (const st of ['picked_up', 'awaiting_handover', 'handed_over', 'awaiting_stock_in']) assert.ok(S.closeShortageBlock(shippedLink({xeca_status: st}), true), st);
+        assert.match(S.closeShortageBlock(shippedLink({xeca_status: 'closed'}), false), /Không có dòng đã xuất nào chờ nhận/);
+        for (const st of S.STOCKED_STATUSES) assert.equal(S.closeShortageBlock(shippedLink({xeca_status: st}), true), null, st);
+    });
+
+    it('should flag can_close_shortage on the list and gate the button and the server call on it', async () => {
+        const shipped = {shipped_report_no: 1, shipped_lines: [{source_line_id: '1', qty: 2}]};
+        const rows = () => [
+            {tp_order: 1, leg: 1, xeca_status: 'hn_accepted', xeca_request_id: 'r', tp_order_status: 20, shipped_report_no: 0, has_unreceived: false},
+            Object.assign({tp_order: 2, leg: 1, xeca_status: 'in_transit', xeca_request_id: 'r', tp_order_status: 20, has_unreceived: true}, shipped),
+            Object.assign({tp_order: 3, leg: 1, xeca_status: 'closed', xeca_request_id: 'r', tp_order_status: 40, has_unreceived: true, inventory: 19}, shipped),
+            Object.assign({tp_order: 4, leg: 1, xeca_status: 'closed', xeca_request_id: 'r', tp_order_status: 40, has_unreceived: false}, shipped),
+        ];
+        const {m, calls} = model(rows, 'false');
+        const r = await m.list_tab({tab: 'confirmed'});
+        assert.deepEqual(r.map(x => x.can_close_shortage), [false, false, true, false]);
+        assert.match(calls[0].sql, /EXISTS \(SELECT 1 FROM wh_inventory_line u WHERE u\.inventory = k\.inventory AND u\.status = 2\) AS has_unreceived/);
+        // Máy chủ: kiểm rồi mới gọi hàm của Lilog.
+        const closed = [];
+        for (const [id, ok] of [[1, false], [2, false], [3, true], [4, false]]){
+            const one = model(() => [rows()[id - 1]], 'false').m;
+            one.context = {};
+            one._check_ship = async x => Number(x);
+            one.db = {getModel: name => { assert.equal(name, 'wh.inventory'); return {close_shortage: async (inv, ids, reason) => { closed.push([inv, ids, reason]); return {ok: true, closed: 1}; }}; }};
+            if (ok) assert.deepEqual(await one.close_shortage({tp_order: id, reason: 'hao hụt'}), {ok: true, closed: 1});
+            else await assert.rejects(one.close_shortage({tp_order: id, reason: 'x'}), Error, String(id));
+        }
+        assert.deepEqual(closed, [[19, [], 'hao hụt']]);
+        const pug = fs.readFileSync(path.join(__dirname, '..', 'views', 'links.pug'), 'utf8');
+        assert.match(pug, /button[^\n]*\(v-if="canShip && r\.can_close_shortage && r\.tab === 'confirmed'", @click="closeShortage\(r\)"/);
+        assert.match(pug, /vm\.call\('xeca\.link', 'close_shortage', \[\{tp_order: r\.tp_order, reason: reason\}\]\)/);
+        assert.doesNotMatch(pug, /vm\.call\('wh\.inventory', 'close_shortage'/);
+    });
+
     it('should show the "Xuất kho XECA" button only when ship_out_block is empty (màn "Vận đơn gửi XECA")', () => {
         const pug = fs.readFileSync(path.join(__dirname, '..', 'views', 'links.pug'), 'utf8');
         const i = pug.indexOf(') Xuất kho XECA');
