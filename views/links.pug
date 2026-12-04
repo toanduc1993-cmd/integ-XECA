@@ -88,7 +88,7 @@ block main
               template(v-if="canShip && r.leg === 1 && r.xeca_request_id && r.tab === 'confirmed'")
                 //- Bật integ.xeca.require_driver_accepted: chưa có tài xế XECA nhận việc thì không có nút (máy chủ cũng chặn).
                 span.kt-font-warning.kt-font-bold(v-if="!reported(r) && r.driver_wait", style="font-size:12px;") Chờ tài xế XECA nhận việc
-                template(v-else-if="!reported(r)")
+                template(v-else-if="!reported(r) && !r.ship_out_block")
                   //- YCBS-03 Gói C: "Tổng số kiện thực giao" (số nguyên, không bắt buộc) — bật integ.xeca.handover_packs_input
                   input.form-control.form-control-sm.d-inline-block.mr-1(v-if="r.handover_packs_input", type="number", min="0", step="1",
                     v-model="handover[r.tp_order]", placeholder="Tổng số kiện thực giao", style="width:170px;",
@@ -96,6 +96,8 @@ block main
                   button.btn.btn-sm.btn-success.mr-1(@click="shipOut(r)", :disabled="busy",
                     title="Xuất phiếu chuyển kho theo FEFO trên kho tổng, báo XECA. XECA chỉ nhận báo xuất kho khi tài xế XECA đã nhận việc (bước 6)") Xuất kho XECA
                   div.kt-font-muted(v-if="!r.require_driver", style="font-size:11px; white-space:normal;") Bấm khi tài xế XECA đã nhận việc
+                //- Lỗi kiểm thử lab 03/12/2026 số 4: tài xế XECA đã nhận hàng mà chưa có báo xuất kho — không có nút (máy chủ cũng chặn).
+                span.kt-font-muted(v-else-if="!reported(r)", style="font-size:12px; white-space:normal;", :title="r.ship_out_block") Tài xế XECA đã nhận hàng — không xuất kho XECA được nữa
                 template(v-else)
                   button.btn.btn-sm.btn-brand.mr-1(@click="printTokhai(r)", title="XECA cấp số và trả bản in 02 liên") In tờ khai
                   button.btn.btn-sm.btn-outline-brand.mr-1(@click="toggleDiff(r)", title="Tài xế báo chênh lệch: nhập lại kho tổng phần chênh từng lô") Nhập lại phần chênh
